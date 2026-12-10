@@ -2,14 +2,13 @@
 
 Lasting technical decisions for this fork. Entries are not edited except to mark them superseded.
 
-## D1: Fork `karelkryda/ha-samsung-ac-local` and keep upstream layout
+## D1: Maintain as a standalone AGPLv3 derivative of `karelkryda/ha-samsung-ac-local`
 
 - **Date:** 2026-12-10
-- **Decision:** Maintain this repository as a public AGPLv3 fork of `karelkryda/ha-samsung-ac-local` keeping its `custom_components/samsung_ac_local/` layout, `requirements.txt`, and `.ruff.toml` so upstream fixes remain easy to merge or cherry-pick.
-- **Why:** HACS requires `custom_components/<domain>/` at the repository root, and keeping upstream's packaging layout avoids gratuitous merge conflicts.
+- **Decision:** Maintain this repository as a standalone public AGPLv3 derivative of `karelkryda/ha-samsung-ac-local` (preserving upstream git history, license, and attribution) while keeping its `custom_components/samsung_ac_local/` layout, `requirements.txt`, and `.ruff.toml`.
+- **Why:** HACS requires `custom_components/<domain>/` at the repository root, and keeping upstream's packaging layout avoids gratuitous churn while standalone ownership enables our own issue tracker, Actions, and `release-please` without GitHub fork-UI coupling.
 - **Differs from the hub:** P-CI-13 (as of hub practice dated 2026-11-20) — keeps upstream `custom_components/` + `requirements.txt` + `.ruff.toml` instead of `src/` + `uv_build` + `mypy`.
 - **Differs from the hub:** P-SEC-7 (as of hub practice dated 2026-11-20) — no `uv.lock` while tracking upstream `requirements.txt` (Dependabot alerts cover `requirements.txt`).
-- **Differs from the hub:** P-CI-12 (as of hub practice dated 2026-11-16) — releases are tagged manually to stay aligned with `manifest.json` and HACS until release-please is configured.
 
 ## D2: Automatic DTLS port discovery via plain CoAP `/oic/res`
 
