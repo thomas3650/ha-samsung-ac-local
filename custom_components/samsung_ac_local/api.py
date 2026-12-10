@@ -575,6 +575,11 @@ class SamsungACClient:
                 if payload_start is not None:
                     body += data[payload_start:]
                 value = int.from_bytes(options.get(COAP_OPTION_BLOCK2, b""))
+                requested = block2[0] if block2 is not None else 0
+                if COAP_OPTION_BLOCK2 in options and value >> 4 != requested:
+                    # The same token covers every block, so a stray or
+                    # ignored request would otherwise be joined twice
+                    return None
                 if COAP_OPTION_BLOCK2 not in options or not value & 0x08:
                     payload = None
                     with contextlib.suppress(cbor2.CBORDecodeError, ValueError):

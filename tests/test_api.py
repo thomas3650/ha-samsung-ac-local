@@ -1307,8 +1307,10 @@ class TestPortDiscovery:
     def test_probe_discovery_port_stops_after_block_cap(self) -> None:
         client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
 
+        sent = iter(range(DISCOVERY_MAX_BLOCKS + 1))
+
         def endless(*_args: object) -> tuple[bytes, tuple[str, int]]:
-            reply = self._block2_reply(1, 0, more=True, chunk=b"\x81")
+            reply = self._block2_reply(1, next(sent), more=True, chunk=b"\x81")
             return reply, ("192.168.1.100", 1)
 
         with patch(
@@ -1320,11 +1322,34 @@ class TestPortDiscovery:
             assert client._probe_discovery_port(49154) is None
             assert mock_sock.sendto.call_count == DISCOVERY_MAX_BLOCKS
 
-    def test_build_message_appends_block2_after_payload_format(self) -> None:
+    def test_build_message_encodes_two_byte_block2(self) -> None:
         client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
         msg = client._build_message(COAP_GET, "oic/res", block2=(300, 6))
         value = ((300 << 4) | 6).to_bytes(2)
         assert msg.endswith(bytes([(12 << 4) | 2]) + value)
+
+    def test_build_message_puts_block2_after_content_format(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        msg = client._build_message(COAP_POST, "oic/res", {"a": 1}, block2=(1, 6))
+        expected = bytes([(1 << 4) | 1, COAP_FORMAT_CBOR, (11 << 4) | 1, 0x16])
+        assert msg.split(b"\xff")[0].endswith(expected)
+
+    def test_probe_discovery_port_rejects_unrequested_block(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        block0 = self._block2_reply(1, 0, more=True, chunk=b"\x81")
+
+        with patch(
+            "custom_components.samsung_ac_local.api.socket.socket"
+        ) as mock_socket_cls:
+            mock_sock = MagicMock()
+            mock_socket_cls.return_value = mock_sock
+            # The device ignores Block2 and sends block 0 again
+            mock_sock.recvfrom.side_effect = [
+                (block0, ("192.168.1.100", 1)),
+                (block0, ("192.168.1.100", 1)),
+            ]
+            assert client._probe_discovery_port(49154) is None
+            assert mock_sock.sendto.call_count == 2
 
     def test_find_payload_offset_handles_truncated_extended_option(self) -> None:
         # TKL=0, option byte 0xDD (ext delta/len=13) with no following bytes
