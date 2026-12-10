@@ -17,7 +17,7 @@
 
 | Border | Direction | Protocol / Type |
 |---|---|---|
-| Integration -> Samsung AC (discovery) | Outbound | Plain CoAP over UDP (`GET /oic/res` with 1-byte token) on port `49154` (fallback scan `49152–49165`) |
+| Integration -> Samsung AC (discovery) | Outbound | Plain CoAP over UDP (`GET /oic/res` with 1-byte token) on port `49154` (fallback scan `49152–49165`); a block-wise reply (Block2, RFC 7959) is fetched block by block with the same token, which IoTivity uses to tie the blocks together |
 | Integration -> Samsung AC (control/poll) | Outbound | DTLS/CoAP with CBOR payloads on discovered or configured UDP port (single concurrent session per AC) |
 | Entities -> Coordinator/Client | Internal | `ACStatus`, `DeviceInfo`, `SamsungACClient` public getters/setters |
 
