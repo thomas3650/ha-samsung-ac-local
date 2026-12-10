@@ -66,4 +66,4 @@ Tested on Samsung WindFree 2 (AR series) and ARTIK051-based Samsung OCF room air
 
 ## Credits
 
-Built on reverse-engineering research of the Samsung OCF protocol, including BLE pairing flow capture and IoTivity protocol analysis.
+Based on [`karelkryda/ha-samsung-ac-local`](https://github.com/karelkryda/ha-samsung-ac-local) (GNU AGPLv3), originally built on reverse-engineering research of the Samsung OCF protocol, including BLE pairing flow capture and IoTivity protocol analysis.
