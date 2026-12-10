@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/thomas3650/ha-samsung-ac-local/compare/v1.3.1...v1.4.0) (2026-12-10)
+
+
+### Features
+
+* create entities only for what the unit reports ([#20](https://github.com/thomas3650/ha-samsung-ac-local/issues/20)) ([83fba5a](https://github.com/thomas3650/ha-samsung-ac-local/commit/83fba5a582a79d0fd4f287458a3af5adcf0a7e91))
+
 ## [1.3.1](https://github.com/thomas3650/ha-samsung-ac-local/compare/v1.3.0...v1.3.1) (2026-12-10)
 
 
