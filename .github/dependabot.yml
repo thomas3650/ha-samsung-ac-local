@@ -1,20 +1,29 @@
-# https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
 version: 2
+# An archetype's copy of this file replaces it and keeps these entries; it adds its own ecosystems (uv, npm …), each with the same commit-message, schedule, cooldown and one group.
 updates:
-  - package-ecosystem: devcontainers
-    directory: /
-    schedule:
-      interval: weekly
-
   - package-ecosystem: github-actions
     directory: /
+    commit-message:
+      prefix: chore
+      include: scope
     schedule:
-      interval: weekly
-
-  - package-ecosystem: pip
+      interval: monthly
+    # A new release waits a week, so a bad one is likely pulled before it reaches the repo.
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+  # The hook revs in .pre-commit-config.yaml, which CI runs too.
+  - package-ecosystem: pre-commit
     directory: /
+    commit-message:
+      prefix: chore
+      include: scope
     schedule:
-      interval: weekly
-    ignore:
-      # HA upgrades should be done manually after testing compatibility
-      - dependency-name: homeassistant
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      pre-commit:
+        patterns: ["*"]

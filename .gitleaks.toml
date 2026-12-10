@@ -1,0 +1,10 @@
+title = "gitleaks config for ha-samsung-ac-local"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Samsung's bundled public OCF cloud client certificate and key (not a personal secret)"
+paths = [
+  '''^custom_components/samsung_ac_local/cert\.py$''',
+]
