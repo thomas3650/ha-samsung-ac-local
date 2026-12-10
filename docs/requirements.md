@@ -10,6 +10,7 @@ Reliable local control and monitoring of Samsung OCF air conditioners and heat p
 - **R2:** Handle separate confirmable CoAP responses, empty ACKs, and stale queued datagrams without desynchronizing replies.
 - **R3:** Support units that report HVAC mode only in `x.com.samsung.da.modes`, report setpoint only on `temperature/desired/0`, return `2.04` without `controlResponse`, or return `4.00` when writing the already-active HVAC mode.
 - **R4:** Skip polling resources that return `4.04` for the lifetime of the current connection.
+- **R5:** Create a sensor, binary sensor, switch or button only once the unit has reported a value for its status field, and add it later if the value first arrives on a later poll; an entity already in the entity registry is always created.
 
 ## Constraints
 

@@ -17,6 +17,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import SamsungACCoordinator
+from .entity import add_supported_entities
 
 if TYPE_CHECKING:
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -69,9 +70,14 @@ async def async_setup_entry(
     """Set up Samsung AC binary sensor entities."""
     data: SamsungACData = entry.runtime_data
     device_id = data.device_info.mac_wifi or data.client.host
-    async_add_entities(
-        SamsungACBinarySensor(data.coordinator, description, device_id)
-        for description in BINARY_SENSORS
+    add_supported_entities(
+        entry,
+        async_add_entities,
+        BINARY_SENSORS,
+        lambda d: d.key,
+        lambda description: SamsungACBinarySensor(
+            data.coordinator, description, device_id
+        ),
     )
 
 

@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, AutoCleanAction, FreezeWashAction
 from .coordinator import SamsungACCoordinator
+from .entity import add_supported_entities
 
 if TYPE_CHECKING:
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -27,12 +28,15 @@ class SamsungACButtonDescription(ButtonEntityDescription):
 
     method: str
     argument: Any
+    # Status field that shows the unit supports this action
+    status_attr: str
 
 
 BUTTONS: tuple[SamsungACButtonDescription, ...] = (
     SamsungACButtonDescription(
         key="start_auto_clean",
         translation_key="start_auto_clean",
+        status_attr="auto_clean_active",
         method="set_auto_clean_action",
         argument=AutoCleanAction.START,
         entity_category=EntityCategory.CONFIG,
@@ -41,6 +45,7 @@ BUTTONS: tuple[SamsungACButtonDescription, ...] = (
     SamsungACButtonDescription(
         key="stop_auto_clean",
         translation_key="stop_auto_clean",
+        status_attr="auto_clean_active",
         method="set_auto_clean_action",
         argument=AutoCleanAction.STOP,
         entity_category=EntityCategory.CONFIG,
@@ -49,6 +54,7 @@ BUTTONS: tuple[SamsungACButtonDescription, ...] = (
     SamsungACButtonDescription(
         key="start_freeze_wash",
         translation_key="start_freeze_wash",
+        status_attr="freeze_wash_active",
         method="set_freeze_wash_action",
         argument=FreezeWashAction.START,
         entity_category=EntityCategory.CONFIG,
@@ -57,6 +63,7 @@ BUTTONS: tuple[SamsungACButtonDescription, ...] = (
     SamsungACButtonDescription(
         key="stop_freeze_wash",
         translation_key="stop_freeze_wash",
+        status_attr="freeze_wash_active",
         method="set_freeze_wash_action",
         argument=FreezeWashAction.STOP,
         entity_category=EntityCategory.CONFIG,
@@ -73,9 +80,14 @@ async def async_setup_entry(
     """Set up Samsung AC button entities."""
     data: SamsungACData = entry.runtime_data
     device_id = data.device_info.mac_wifi or data.client.host
-    async_add_entities(
-        SamsungACButton(data.coordinator, data.client, description, device_id)
-        for description in BUTTONS
+    add_supported_entities(
+        entry,
+        async_add_entities,
+        BUTTONS,
+        lambda d: d.status_attr,
+        lambda description: SamsungACButton(
+            data.coordinator, data.client, description, device_id
+        ),
     )
 
 

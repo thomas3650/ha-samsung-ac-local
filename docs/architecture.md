@@ -6,7 +6,7 @@
 |---|---|---|
 | OCF/DTLS client | `custom_components/samsung_ac_local/api.py`, `const.py`, `cert.py` | Plain CoAP `/oic/res` port discovery, persistent DTLS/CoAP transport, CBOR encoding/decoding, and resource polling/writes |
 | Coordinator & entry | `custom_components/samsung_ac_local/__init__.py`, `coordinator.py`, `data.py`, `config_flow.py` | Home Assistant config/options flow, lifecycle setup/unload, and periodic state polling |
-| Entity platforms | `custom_components/samsung_ac_local/climate.py`, `sensor.py`, `binary_sensor.py`, `switch.py`, `button.py` | Home Assistant entities translating `ACStatus` and `DeviceInfo` to HA state and calling client setters |
+| Entity platforms | `custom_components/samsung_ac_local/climate.py`, `sensor.py`, `binary_sensor.py`, `switch.py`, `button.py` | Home Assistant entities translating `ACStatus` and `DeviceInfo` to HA state and calling client setters; `entity.py` adds each entity once its `ACStatus` field has a value |
 
 ## Boundaries
 
