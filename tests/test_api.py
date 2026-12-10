@@ -17,9 +17,11 @@ from custom_components.samsung_ac_local.api import (
     SamsungACClient,
     SamsungACConnectionError,
     SamsungACRequestError,
+    _extract_dtls_port,
     _parse_beep,
     _parse_enum,
     _parse_enum_list,
+    _parse_hvac_mode,
     _parse_mode_options,
     _samsung_val,
     _to_float,
@@ -43,8 +45,8 @@ from custom_components.samsung_ac_local.const import (
     SwingMode,
 )
 
-FAKE_CERT = "-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----"
-FAKE_KEY = "-----BEGIN EC PRIVATE KEY-----\nfake\n-----END EC PRIVATE KEY-----"
+FAKE_CERT = "fake-certificate-pem"
+FAKE_KEY = "fake-private-key-pem"
 
 
 @pytest.fixture
@@ -804,13 +806,13 @@ class TestPostValidation:
         )
         assert result is False
 
-    def test_no_control_response_rejected(self) -> None:
-        """Rejects 2.04 without controlResponse."""
-        assert self._post("2.04", {"other": "data"}, {"power": "On"}) is False
+    def test_no_control_response_accepted(self) -> None:
+        """Accepts 2.04 without controlResponse (some units omit it)."""
+        assert self._post("2.04", {"other": "data"}, {"power": "On"}) is True
 
-    def test_none_data_rejected(self) -> None:
-        """Rejects 2.04 with None payload."""
-        assert self._post("2.04", None, {"power": "On"}) is False
+    def test_none_data_accepted(self) -> None:
+        """Accepts 2.04 with None payload."""
+        assert self._post("2.04", None, {"power": "On"}) is True
 
     def test_result_false_rejected(self) -> None:
         """Rejects controlResponse with result=False and no 'unchanged' errorCode."""
@@ -867,7 +869,8 @@ class TestConnectionManagement:
             mock_conn.do_handshake.return_value = None
 
             client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
-            client.connect()
+            with patch.object(client, "_discover_dtls_port", return_value=None):
+                client.connect()
 
             assert client.connected is True
             mock_sock.connect.assert_called_once_with(("192.168.1.100", 49154))
@@ -911,7 +914,10 @@ class TestConnectionManagement:
             mock_time.side_effect = [0.0, 0.0, 5.0, 11.0]
 
             client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
-            with pytest.raises(SamsungACConnectionError, match="timed out"):
+            with (
+                patch.object(client, "_discover_dtls_port", return_value=None),
+                pytest.raises(SamsungACConnectionError, match="timed out"),
+            ):
                 client.connect()
 
     def test_disconnect_clears_state(self) -> None:
@@ -956,7 +962,9 @@ class TestConnectionManagement:
         new_conn.recv.return_value = response
         new_conn.send.return_value = None
 
-        mock_select.return_value = ([new_sock], [], [])
+        mock_select.side_effect = lambda r, _w, _x, timeout: (
+            ([], [], []) if timeout == 0 else (r, [], [])
+        )
 
         with patch.object(client, "_connect_locked") as mock_connect:
 
@@ -1006,9 +1014,12 @@ class TestTokenValidation:
         code, _payload = client._receive_response()
         assert code == "2.05"
 
+    @patch("custom_components.samsung_ac_local.api.time.monotonic")
     @patch("custom_components.samsung_ac_local.api.select.select")
-    def test_mismatched_token_discarded(self, mock_select: MagicMock) -> None:
-        """Response with wrong token is discarded, raises after retries."""
+    def test_mismatched_token_discarded(
+        self, mock_select: MagicMock, mock_time: MagicMock
+    ) -> None:
+        """Response with wrong token is discarded, raises after deadline."""
         client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
         client._mid = 42
 
@@ -1021,8 +1032,9 @@ class TestTokenValidation:
         wrong_response = bytes([0x61, (2 << 5) | 5, 0x00, 0x2A, 0x99])
         mock_conn.recv.return_value = wrong_response
         mock_select.return_value = ([mock_sock], [], [])
+        mock_time.side_effect = [0.0, 1.0, 7.0]
 
-        with pytest.raises(SamsungACRequestError, match="No response after"):
+        with pytest.raises(SamsungACRequestError, match="No response within"):
             client._receive_response()
 
     @patch("custom_components.samsung_ac_local.api.select.select")
@@ -1038,11 +1050,14 @@ class TestTokenValidation:
         # select returns empty (no data ready)
         mock_select.return_value = ([], [], [])
 
-        with pytest.raises(SamsungACRequestError, match="No response after"):
+        with pytest.raises(SamsungACRequestError, match="No response within"):
             client._receive_response()
 
+    @patch("custom_components.samsung_ac_local.api.time.monotonic")
     @patch("custom_components.samsung_ac_local.api.select.select")
-    def test_short_response_discarded(self, mock_select: MagicMock) -> None:
+    def test_short_response_discarded(
+        self, mock_select: MagicMock, mock_time: MagicMock
+    ) -> None:
         """Response shorter than minimum is discarded."""
         client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
         client._mid = 1
@@ -1055,8 +1070,9 @@ class TestTokenValidation:
         # Response too short (only 4 bytes, needs at least 5 for TKL=1)
         mock_conn.recv.return_value = bytes([0x61, 0x45, 0x00, 0x01])
         mock_select.return_value = ([mock_sock], [], [])
+        mock_time.side_effect = [0.0, 1.0, 7.0]
 
-        with pytest.raises(SamsungACRequestError, match="No response after"):
+        with pytest.raises(SamsungACRequestError, match="No response within"):
             client._receive_response()
 
     @patch("custom_components.samsung_ac_local.api.select.select")
@@ -1127,3 +1143,212 @@ class TestGetWrapper:
         ):
             result = client._get(Resource.POWER)
         assert result is None
+
+
+class TestPortDiscovery:
+    """Tests for OCF /oic/res DTLS port discovery."""
+
+    def test_extract_dtls_port_from_policy(self) -> None:
+        payload = [
+            {"href": "/oic/d", "p": {"bm": 3, "sec": False, "port": 49154}},
+            {"href": "/power/vs/0", "p": {"bm": 3, "sec": True, "port": 49155}},
+        ]
+        assert _extract_dtls_port(payload) == 49155
+
+    def test_extract_dtls_port_from_links_wrapper(self) -> None:
+        payload = [
+            {
+                "di": "device-1",
+                "links": [{"href": "/power/vs/0", "p": {"sec": True, "port": 49160}}],
+            }
+        ]
+        assert _extract_dtls_port(payload) == 49160
+
+    def test_extract_dtls_port_from_coaps_eps(self) -> None:
+        payload = [{"eps": [{"ep": "coaps://192.168.1.100:49156"}]}]
+        assert _extract_dtls_port(payload) == 49156
+
+    def test_extract_dtls_port_ignores_invalid(self) -> None:
+        payload = [
+            {"p": {"sec": False, "port": 49154}},
+            {"p": {"sec": True, "port": True}},
+            {"p": {"sec": True, "port": 70000}},
+        ]
+        assert _extract_dtls_port(payload) is None
+
+    def test_discover_hits_default_port_first(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        with patch.object(
+            client, "_probe_discovery_port", side_effect=[49155]
+        ) as mock_probe:
+            assert client._discover_dtls_port() == 49155
+            mock_probe.assert_called_once_with(49154)
+
+    def test_discover_scans_when_default_silent(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        with patch.object(
+            client, "_probe_discovery_port", side_effect=[None, 49157]
+        ) as mock_probe:
+            assert client._discover_dtls_port() == 49157
+            assert mock_probe.call_count == 2
+            assert mock_probe.call_args_list[0].args == (49154,)
+            assert mock_probe.call_args_list[1].args == (49152,)
+
+    def test_connect_uses_discovered_port(self) -> None:
+        with (
+            patch(
+                "custom_components.samsung_ac_local.api.socket.socket"
+            ) as mock_socket_cls,
+            patch("custom_components.samsung_ac_local.api.crypto"),
+            patch("custom_components.samsung_ac_local.api.SSL") as mock_ssl,
+        ):
+            mock_sock = MagicMock()
+            mock_socket_cls.return_value = mock_sock
+            mock_conn = MagicMock()
+            mock_ssl.Connection.return_value = mock_conn
+            mock_conn.do_handshake.return_value = None
+
+            client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+            with patch.object(client, "_discover_dtls_port", return_value=49155):
+                client.connect()
+
+            mock_sock.connect.assert_called_once_with(("192.168.1.100", 49155))
+
+    def test_connect_uses_explicit_port_without_discovery(self) -> None:
+        with (
+            patch(
+                "custom_components.samsung_ac_local.api.socket.socket"
+            ) as mock_socket_cls,
+            patch("custom_components.samsung_ac_local.api.crypto"),
+            patch("custom_components.samsung_ac_local.api.SSL") as mock_ssl,
+        ):
+            mock_sock = MagicMock()
+            mock_socket_cls.return_value = mock_sock
+            mock_conn = MagicMock()
+            mock_ssl.Connection.return_value = mock_conn
+            mock_conn.do_handshake.return_value = None
+
+            client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY, port=49159)
+            with patch.object(client, "_discover_dtls_port") as mock_discover:
+                client.connect()
+
+            mock_discover.assert_not_called()
+            mock_sock.connect.assert_called_once_with(("192.168.1.100", 49159))
+
+    def test_probe_discovery_port_ignores_other_host_and_parses_cbor(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        payload = [{"href": "/power/vs/0", "p": {"sec": True, "port": 49155}}]
+        valid_reply = bytes([0x61, (2 << 5) | 5, 0x00, 0x01, 0x01])
+        valid_reply += b"\xff" + cbor2.dumps(payload)
+        spoofed_reply = bytes([0x61, (2 << 5) | 5, 0x00, 0x01, 0x01])
+        spoofed_reply += b"\xff" + cbor2.dumps([{"p": {"sec": True, "port": 49999}}])
+
+        with patch(
+            "custom_components.samsung_ac_local.api.socket.socket"
+        ) as mock_socket_cls:
+            mock_sock = MagicMock()
+            mock_socket_cls.return_value = mock_sock
+            mock_sock.recvfrom.side_effect = [
+                (spoofed_reply, ("192.168.1.250", 49154)),
+                (valid_reply, ("192.168.1.100", 49154)),
+            ]
+            assert client._probe_discovery_port(49154) == 49155
+
+    def test_find_payload_offset_handles_truncated_extended_option(self) -> None:
+        # TKL=0, option byte 0xDD (ext delta/len=13) with no following bytes
+        assert (
+            SamsungACClient._find_payload_offset(bytes([0x60, 0x45, 0x00, 0x01, 0xDD]))
+            is None
+        )
+
+
+class TestCompatFixes:
+    """Tests for CON ACKs, mode/temp fallbacks, 4.04 skip, and 4.00 mode check."""
+
+    @patch("custom_components.samsung_ac_local.api.select.select")
+    def test_drain_locked_drains_and_acks_stale_con(
+        self, mock_select: MagicMock
+    ) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        mock_conn = MagicMock()
+        mock_sock = MagicMock()
+        client._conn = mock_conn
+        client._sock = mock_sock
+
+        stale_con = bytes([0x41, (2 << 5) | 5, 0xAB, 0xCD, 0x01])
+        mock_select.side_effect = [([mock_sock], [], []), ([], [], [])]
+        mock_conn.recv.return_value = stale_con
+
+        client._drain_locked()
+        mock_conn.send.assert_called_once_with(bytes([0x60, 0x00, 0xAB, 0xCD]))
+
+    @patch("custom_components.samsung_ac_local.api.select.select")
+    def test_empty_ack_then_separate_con_response(self, mock_select: MagicMock) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        client._mid = 7
+        mock_conn = MagicMock()
+        mock_sock = MagicMock()
+        client._conn = mock_conn
+        client._sock = mock_sock
+
+        empty_ack = bytes([0x60, 0x00, 0x00, 0x07])
+        # Separate CON response (0x41) with code 2.05, MID 0x1234, token 0x07
+        con_reply = bytes([0x41, (2 << 5) | 5, 0x12, 0x34, 0x07])
+        con_reply += b"\xff" + cbor2.dumps({"ok": True})
+        mock_conn.recv.side_effect = [empty_ack, con_reply]
+        mock_select.return_value = ([mock_sock], [], [])
+
+        code, payload = client._receive_response()
+        assert code == "2.05"
+        assert payload == {"ok": True}
+        # Verify empty ACK sent for the separate CON reply with MID 0x1234
+        mock_conn.send.assert_called_once_with(bytes([0x60, 0x00, 0x12, 0x34]))
+
+    def test_parse_hvac_mode_falls_back_to_modes_list(self) -> None:
+        assert _parse_hvac_mode({f"{SAMSUNG_PREFIX}modes": ["Heat"]}) == HvacMode.HEAT
+
+    def test_poll_temperatures_falls_back_to_desired_resource(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        responses = {
+            Resource.TEMPERATURE_CURRENT: {"temperature": 18.0},
+            Resource.TEMPERATURES: None,
+            Resource.TEMPERATURE_DESIRED: {"temperature": 12.0},
+        }
+        status = ACStatus()
+        with patch.object(client, "_get", side_effect=responses.get):
+            client._poll_temperatures(status)
+        assert status.current_temperature == 18.0
+        assert status.target_temperature == 12.0
+
+    def test_get_skips_404_resources_until_cleared(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        with patch.object(
+            client, "_request_locked", return_value=("4.04", None)
+        ) as mock_req:
+            assert client._get(Resource.AI_SLEEP) is None
+            assert client._get(Resource.AI_SLEEP) is None
+            assert mock_req.call_count == 1
+
+    def test_set_hvac_mode_400_succeeds_when_already_in_mode(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        with (
+            patch.object(client, "_post_with_code", return_value=(False, "4.00")),
+            patch.object(
+                client,
+                "_get",
+                return_value={f"{SAMSUNG_PREFIX}modes": ["Heat"]},
+            ),
+        ):
+            assert client.set_hvac_mode(HvacMode.HEAT) is True
+
+    def test_set_hvac_mode_400_fails_when_in_different_mode(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        with (
+            patch.object(client, "_post_with_code", return_value=(False, "4.00")),
+            patch.object(
+                client,
+                "_get",
+                return_value={f"{SAMSUNG_PREFIX}modes": ["Cool"]},
+            ),
+        ):
+            assert client.set_hvac_mode(HvacMode.HEAT) is False

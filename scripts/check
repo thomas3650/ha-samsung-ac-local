@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Runs every repository gate besides the pre-commit hooks.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+PYTHON="${PYTHON:-.venv/bin/python}"
+if [ ! -x "$PYTHON" ]; then
+  PYTHON="python3"
+fi
+
+"$PYTHON" -m ruff check custom_components tests
+"$PYTHON" -m ruff format --check custom_components tests
+"$PYTHON" -m pytest tests/
+"$PYTHON" scripts/check_links.py

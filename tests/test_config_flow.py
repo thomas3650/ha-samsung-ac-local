@@ -142,3 +142,51 @@ async def test_options_flow(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {CONF_POLL_INTERVAL: 60}
+
+
+async def test_flow_with_optional_port(
+    hass: HomeAssistant,
+    mock_samsung_client: MagicMock,
+    mock_setup_entry: MagicMock,
+) -> None:
+    """Test setup with an explicit DTLS port."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_HOST: "192.168.1.100", "port": 49155},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_HOST: "192.168.1.100", "port": 49155}
+    mock_samsung_client.connect.assert_called_once()
+    mock_setup_entry.assert_called_once()
+
+
+async def test_options_flow_clears_port(
+    hass: HomeAssistant,
+    mock_setup_entry: MagicMock,
+) -> None:
+    """Test clearing a previously configured port in options switches to auto."""
+    _ = mock_setup_entry
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: "192.168.1.100", "port": 49155},
+        unique_id="192.168.1.100",
+        options={CONF_POLL_INTERVAL: 30},
+        version=2,
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_POLL_INTERVAL: 30},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_POLL_INTERVAL: 30, "port": None}

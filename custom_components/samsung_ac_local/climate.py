@@ -126,6 +126,8 @@ class SamsungACClimateEntity(CoordinatorEntity[SamsungACCoordinator], ClimateEnt
             "model": data.device_info.model_id,
             "sw_version": data.device_info.firmware_version,
         }
+        # Default so a status with power on but no parsed mode does not crash on add.
+        self._attr_hvac_mode: HVACMode | None = None
         self._update_from_status(coordinator.data)
 
     @property

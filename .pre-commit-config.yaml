@@ -1,0 +1,64 @@
+# The local gates, and the one place their versions live: CI runs these hooks too (.github/workflows/pre-commit.yml),
+# and Dependabot bumps the revs, which are pinned by commit SHA as the actions are. The repo's own gates (style,
+# types, tests) run in scripts/check instead, which a layer such as templates/_python fills.
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
+    hooks:
+      # A private repo on the free plan has no branch protection: this and no-push-to-main are its guard.
+      - id: no-commit-to-branch
+        args: [--branch, main]
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: detect-private-key
+        # Samsung's bundled public OCF cloud client cert/key used by all paired devices.
+        exclude: ^custom_components/samsung_ac_local/cert\.py$
+      # Every file, not only the staged ones, so CI checks too. Lock files grow past the limit by design.
+      - id: check-added-large-files
+        args: [--enforce-all]
+        exclude: ^uv\.lock$
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
+    hooks:
+      # Scans what is staged, so only locally; in CI the secret scan is gitleaks.yml.
+      - id: gitleaks
+  - repo: https://github.com/Mateusz-Grzelinski/actionlint-py
+    rev: 805f85e558841bf4d852335e036b33d2b26be1cc  # frozen: v1.7.12.25
+    hooks:
+      - id: actionlint
+        # Without shellcheck on PATH, actionlint skips its shellcheck rule silently. This pin brings it.
+        additional_dependencies: [shellcheck-py==0.11.0.1]
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: 06a39750ec31860bb44f2acf67182c40016cd1e7  # frozen: v1.32.0
+    hooks:
+      - id: zizmor
+        args: [--no-progress, --offline]
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: c0f278f1254ccc8fb09676bcdb8d847e7db493e5  # frozen: v0.17.4
+    hooks:
+      # The security rules (bandit's, as ruff's S) on any Python file, whatever the repo's own lint selects. Tests may
+      # assert (S101). The repo's per-file-ignores and `# noqa: S…` still apply; the reviewers check each has a reason.
+      # The repo's own ruff rules and ruff format run in scripts/check (templates/_python), not here.
+      - id: ruff-check
+        name: ruff security rules (S)
+        args:
+          - --select
+          - S
+          - --no-fix
+          - --config
+          - "lint.extend-per-file-ignores = {'**/tests/**' = ['S101'], '**/test_*.py' = ['S101']}"
+  - repo: local
+    hooks:
+      - id: no-push-to-main
+        name: refuse pushing to main (open a PR)
+        entry: sh -c 'if [ "$PRE_COMMIT_REMOTE_BRANCH" = "refs/heads/main" ]; then echo "Pushing to main is not allowed - open a PR."; exit 1; fi'
+        language: system
+        stages: [pre-push]
+        always_run: true
+        pass_filenames: false

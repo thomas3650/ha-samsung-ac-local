@@ -1,0 +1,35 @@
+name: release-please
+# Opens or updates the release PR. When it is merged, tags it and creates the GitHub release. The config is
+# release-please-config.json and .release-please-manifest.json; an archetype's copies replace them.
+#
+# The release is made with github.token, and events made with it start no workflows. So whatever is published
+# from a release (an image, a PyPI package, a zip) is a job in this file with
+# `needs: release-please` and `if: needs.release-please.outputs.release_created == 'true'`,
+# not a workflow on `release:` or `push: tags`.
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7  # v5.0.0
+        with:
+          # No PAT to renew, so the release PR triggers no workflows: docs/releasing.md, The release PR's CI.
+          token: ${{ github.token }}

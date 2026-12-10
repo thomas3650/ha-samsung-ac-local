@@ -16,3 +16,11 @@ coverage.xml
 # Home Assistant configuration
 config/*
 !config/configuration.yaml
+
+# Local environments, secrets, and captures
+.venv/
+.env
+.env.*
+!.env.example
+local/
+captures/
