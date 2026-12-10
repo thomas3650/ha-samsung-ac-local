@@ -32,6 +32,7 @@ from custom_components.samsung_ac_local.const import (
     COAP_GET,
     COAP_PAYLOAD_MARKER,
     COAP_POST,
+    DISCOVERY_MAX_BLOCKS,
     SAMSUNG_PREFIX,
     AirPurifyMode,
     AutoCleanSetting,
@@ -1253,6 +1254,77 @@ class TestPortDiscovery:
                 (valid_reply, ("192.168.1.100", 49154)),
             ]
             assert client._probe_discovery_port(49154) == 49155
+
+    @staticmethod
+    def _block2_reply(token: int, num: int, *, more: bool, chunk: bytes) -> bytes:
+        """Build a 2.05 ACK carrying one Block2 block (SZX 0, 16 bytes)."""
+        value = (num << 4) | (0x08 if more else 0)
+        # Option 23 needs an extended delta: nibble 13, then 23 - 13
+        return (
+            bytes([0x61, (2 << 5) | 5, 0x00, token, token, 0xD1, 23 - 13, value])
+            + b"\xff"
+            + chunk
+        )
+
+    def test_probe_discovery_port_follows_block2(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        body = cbor2.dumps(
+            [
+                {
+                    "links": [
+                        {"href": "/oic/d", "p": {"bm": 3}},
+                        {"href": "/oic/sec/doxm", "p": {"sec": True, "port": 49155}},
+                    ]
+                }
+            ]
+        )
+        first, rest = body[:16], body[16:]
+        assert rest
+
+        with patch(
+            "custom_components.samsung_ac_local.api.socket.socket"
+        ) as mock_socket_cls:
+            mock_sock = MagicMock()
+            mock_socket_cls.return_value = mock_sock
+            mock_sock.recvfrom.side_effect = [
+                (
+                    self._block2_reply(1, 0, more=True, chunk=first),
+                    ("192.168.1.100", 1),
+                ),
+                (
+                    self._block2_reply(1, 1, more=False, chunk=rest),
+                    ("192.168.1.100", 1),
+                ),
+            ]
+            assert client._probe_discovery_port(49154) == 49155
+
+        second_request = mock_sock.sendto.call_args_list[1].args[0]
+        # IoTivity matches blocks by token: the second request reuses it
+        assert second_request[4] == 1
+        # Block2 follows the last Uri-Path option (11): delta 12, 1 byte, NUM 1, SZX 0
+        assert second_request.endswith(bytes([(12 << 4) | 1, 0x10]))
+
+    def test_probe_discovery_port_stops_after_block_cap(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+
+        def endless(*_args: object) -> tuple[bytes, tuple[str, int]]:
+            reply = self._block2_reply(1, 0, more=True, chunk=b"\x81")
+            return reply, ("192.168.1.100", 1)
+
+        with patch(
+            "custom_components.samsung_ac_local.api.socket.socket"
+        ) as mock_socket_cls:
+            mock_sock = MagicMock()
+            mock_socket_cls.return_value = mock_sock
+            mock_sock.recvfrom.side_effect = endless
+            assert client._probe_discovery_port(49154) is None
+            assert mock_sock.sendto.call_count == DISCOVERY_MAX_BLOCKS
+
+    def test_build_message_appends_block2_after_payload_format(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        msg = client._build_message(COAP_GET, "oic/res", block2=(300, 6))
+        value = ((300 << 4) | 6).to_bytes(2)
+        assert msg.endswith(bytes([(12 << 4) | 2]) + value)
 
     def test_find_payload_offset_handles_truncated_extended_option(self) -> None:
         # TKL=0, option byte 0xDD (ext delta/len=13) with no following bytes

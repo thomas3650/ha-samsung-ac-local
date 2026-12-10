@@ -24,11 +24,13 @@ from OpenSSL import SSL, crypto
 from .const import (
     COAP_FORMAT_CBOR,
     COAP_GET,
+    COAP_OPTION_BLOCK2,
     COAP_OPTION_EXT_THRESHOLD,
     COAP_OPTION_EXT_TWO_BYTE,
     COAP_PAYLOAD_MARKER,
     COAP_POST,
     DISCOVERY_DEFAULT_PORT,
+    DISCOVERY_MAX_BLOCKS,
     DISCOVERY_SCAN_END,
     DISCOVERY_SCAN_START,
     DISCOVERY_TIMEOUT,
@@ -549,35 +551,42 @@ class SamsungACClient:
         return None
 
     def _probe_discovery_port(self, probe_port: int) -> int | None:
-        """Send a plain CoAP GET /oic/res with a token to one UDP port."""
-        msg = self._build_message(COAP_GET, OCF_DISCOVERY_PATH)
-        expected_token = bytes([self._mid & 0xFF])
+        """
+        Send a plain CoAP GET /oic/res with a token to one UDP port.
 
+        Follows Block2 (RFC 7959): some units send /oic/res in 1024-byte
+        blocks, and the first block alone is not valid CBOR. IoTivity ties
+        the blocks together by token, so every block request reuses the
+        first request's token.
+        """
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            sock.settimeout(DISCOVERY_TIMEOUT)
-            sock.sendto(msg, (self._host, probe_port))
-            deadline = time.monotonic() + DISCOVERY_TIMEOUT
-            while (remaining := deadline - time.monotonic()) > 0:
-                sock.settimeout(remaining)
-                data, sender_addr = sock.recvfrom(8192)
-                if (
-                    isinstance(sender_addr, tuple)
-                    and sender_addr
-                    and sender_addr[0] != self._host
-                ):
-                    continue
-                if not isinstance(data, bytes) or len(data) < 4:  # noqa: PLR2004
-                    continue
-                if data[1] == 0:
-                    continue
-                tkl = data[0] & 0x0F
-                if len(data) < 4 + tkl or data[4 : 4 + tkl] != expected_token:
-                    continue
-                code, payload = self._parse_response(data)
-                if code.startswith("2."):
+            body = b""
+            block2: tuple[int, int] | None = None
+            token: bytes | None = None
+            for _ in range(DISCOVERY_MAX_BLOCKS):
+                data, token = self._discovery_exchange(sock, probe_port, block2, token)
+                if data is None:
+                    return None
+                code = f"{(data[1] >> 5) & 7}.{data[1] & 0x1F:02d}"
+                if not code.startswith("2."):
+                    return None
+                options, payload_start = self._parse_options(data)
+                if payload_start is not None:
+                    body += data[payload_start:]
+                value = int.from_bytes(options.get(COAP_OPTION_BLOCK2, b""))
+                if COAP_OPTION_BLOCK2 not in options or not value & 0x08:
+                    payload = None
+                    with contextlib.suppress(cbor2.CBORDecodeError, ValueError):
+                        payload = cbor2.loads(body)
                     return _extract_dtls_port(payload)
-                return None
+                block2 = ((value >> 4) + 1, value & 0x07)
+            LOGGER.debug(
+                "/oic/res from %s:%d exceeded %d blocks",
+                self._host,
+                probe_port,
+                DISCOVERY_MAX_BLOCKS,
+            )
         except OSError:
             return None
         finally:
@@ -585,6 +594,40 @@ class SamsungACClient:
                 sock.close()
 
         return None
+
+    def _discovery_exchange(
+        self,
+        sock: socket.socket,
+        probe_port: int,
+        block2: tuple[int, int] | None,
+        token: bytes | None,
+    ) -> tuple[bytes | None, bytes]:
+        """Send one GET /oic/res; return the matching reply and its token."""
+        msg = self._build_message(
+            COAP_GET, OCF_DISCOVERY_PATH, block2=block2, token=token
+        )
+        expected_token = msg[4:5]
+        sock.settimeout(DISCOVERY_TIMEOUT)
+        sock.sendto(msg, (self._host, probe_port))
+        deadline = time.monotonic() + DISCOVERY_TIMEOUT
+        while (remaining := deadline - time.monotonic()) > 0:
+            sock.settimeout(remaining)
+            data, sender_addr = sock.recvfrom(8192)
+            if (
+                isinstance(sender_addr, tuple)
+                and sender_addr
+                and sender_addr[0] != self._host
+            ):
+                continue
+            if not isinstance(data, bytes) or len(data) < 4:  # noqa: PLR2004
+                continue
+            if data[1] == 0:
+                continue
+            tkl = data[0] & 0x0F
+            if len(data) < 4 + tkl or data[4 : 4 + tkl] != expected_token:
+                continue
+            return data, expected_token
+        return None, expected_token
 
     def _connect_locked(self) -> None:
         """Establish the DTLS connection."""
@@ -697,10 +740,18 @@ class SamsungACClient:
         method: int,
         path: str,
         payload: dict | None = None,
+        block2: tuple[int, int] | None = None,
+        token: bytes | None = None,
     ) -> bytes:
-        """Build a CoAP confirmable message with URI-Path options."""
+        """
+        Build a CoAP confirmable message with URI-Path options.
+
+        ``block2`` is ``(block number, SZX)`` to ask for a later block.
+        ``token`` (one byte) overrides the token derived from the message ID.
+        """
         self._mid = (self._mid + 1) & 0xFFFF
-        token = bytes([self._mid & 0xFF])
+        if token is None:
+            token = bytes([self._mid & 0xFF])
         # Ver=1, Type=CON, TKL=1
         msg = bytes([0x41, method]) + struct.pack("!H", self._mid) + token
 
@@ -718,7 +769,17 @@ class SamsungACClient:
 
         if payload is not None:
             delta = 12 - prev_option
+            prev_option = 12
             msg += bytes([(delta << 4) | 1, COAP_FORMAT_CBOR])
+
+        if block2 is not None:
+            num, szx = block2
+            value = (num << 4) | szx
+            value_bytes = value.to_bytes(max(1, (value.bit_length() + 7) // 8))
+            delta = COAP_OPTION_BLOCK2 - prev_option
+            msg += bytes([(delta << 4) | len(value_bytes)]) + value_bytes
+
+        if payload is not None:
             msg += b"\xff" + cbor2.dumps(payload)
 
         return msg
@@ -750,13 +811,25 @@ class SamsungACClient:
         Returns the byte offset of the payload (after the 0xFF marker),
         or None if there is no payload.
         """
+        return SamsungACClient._parse_options(data)[1]
+
+    @staticmethod
+    def _parse_options(data: bytes) -> tuple[dict[int, bytes], int | None]:
+        """
+        Walk CoAP options and return them with the payload offset.
+
+        Options map option number to the last value seen. The offset is
+        None when there is no payload or the options are truncated.
+        """
+        options: dict[int, bytes] = {}
         # Header (4 bytes) + token (TKL from header byte 0)
         tkl = data[0] & 0x0F
         pos = 4 + tkl
+        number = 0
         while pos < len(data):
             # 0xFF marks the payload boundary
             if data[pos] == COAP_PAYLOAD_MARKER:
-                return pos + 1
+                return options, pos + 1
 
             # Parse option delta and length from first byte
             delta = (data[pos] >> 4) & 0x0F
@@ -766,31 +839,32 @@ class SamsungACClient:
             # Extended delta
             if delta == COAP_OPTION_EXT_THRESHOLD:
                 if pos >= len(data):
-                    return None
+                    return options, None
                 delta = data[pos] + COAP_OPTION_EXT_THRESHOLD
                 pos += 1
             elif delta == COAP_OPTION_EXT_TWO_BYTE:
                 if pos + 2 > len(data):
-                    return None
+                    return options, None
                 delta = int.from_bytes(data[pos : pos + 2]) + 269
                 pos += 2
 
             # Extended length
             if length == COAP_OPTION_EXT_THRESHOLD:
                 if pos >= len(data):
-                    return None
+                    return options, None
                 length = data[pos] + COAP_OPTION_EXT_THRESHOLD
                 pos += 1
             elif length == COAP_OPTION_EXT_TWO_BYTE:
                 if pos + 2 > len(data):
-                    return None
+                    return options, None
                 length = int.from_bytes(data[pos : pos + 2]) + 269
                 pos += 2
 
-            # Skip option value
+            number += delta
+            options[number] = data[pos : pos + length]
             pos += length
 
-        return None
+        return options, None
 
     def _request_locked(
         self,

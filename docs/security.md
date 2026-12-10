@@ -14,7 +14,7 @@ This is a public Home Assistant custom integration communicating over a local ne
 | Boundary | Input source | Validation |
 |---|---|---|
 | Config / options flow | User input (`host`, `port`, `poll_interval`) | Voluptuous schemas validate port `1–65535` and poll interval `5–300` |
-| Plain CoAP `/oic/res` discovery | LAN UDP responses | Validates CoAP header/token, CBOR decoding, and port bounds `1–65535` |
+| Plain CoAP `/oic/res` discovery | LAN UDP responses | Validates CoAP header/token, CBOR decoding, and port bounds `1–65535`; a block-wise reply is capped at `DISCOVERY_MAX_BLOCKS` blocks |
 | DTLS/CoAP responses | LAN AC responses | Validates CoAP token match, CBOR decoding, and enum/numeric parsing; never passes payloads to shell/eval/SQL |
 
 ### What it never does

@@ -19,6 +19,8 @@ DISCOVERY_SCAN_START = 49152
 DISCOVERY_SCAN_END = 49165
 DISCOVERY_TIMEOUT = 0.5
 OCF_DISCOVERY_PATH = "oic/res"
+# Some units send /oic/res block-wise; the cap stops a device that never sets M=0
+DISCOVERY_MAX_BLOCKS = 16
 
 # Samsung global cloud server UUID (has full ACL access on any paired device)
 SAMSUNG_CLOUD_UUID = "ab0b0ac4-aae9-4958-a04d-8ec36fe1b2f9"
@@ -36,6 +38,9 @@ COAP_FORMAT_CBOR = 60
 # CoAP option delta/length extension threshold (RFC 7252 section 3.1)
 COAP_OPTION_EXT_THRESHOLD = 13
 COAP_OPTION_EXT_TWO_BYTE = 14
+
+# CoAP Block2 option number (RFC 7959 section 2.1)
+COAP_OPTION_BLOCK2 = 23
 
 # CoAP payload marker byte (separates options from payload)
 COAP_PAYLOAD_MARKER = 0xFF
