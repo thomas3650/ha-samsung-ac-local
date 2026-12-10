@@ -43,6 +43,6 @@ jobs:
           persist-credentials: false
 
       - name: Run HACS validation
-        uses: hacs/action@d556e736723344f83838d08488c983a15986c # 22.5.0
+        uses: hacs/action@d556e736723344f83838d08488c983a15381059a # 22.5.0
         with:
           category: integration
