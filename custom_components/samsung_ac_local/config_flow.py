@@ -1,8 +1,8 @@
 """
 Config flow for the Samsung AC Local integration.
 
-Handles initial setup (host only) and options flow
-(poll interval) for post-setup configuration changes.
+Handles initial setup (host and optional DTLS port) and options flow
+(poll interval and optional DTLS port) for post-setup configuration changes.
 """
 
 from typing import Any
@@ -106,7 +106,7 @@ class SamsungACLocalConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class SamsungACOptionsFlow(OptionsFlow):
-    """Options flow for Samsung AC Local (poll interval)."""
+    """Options flow for Samsung AC Local (poll interval and optional DTLS port)."""
 
     def __init__(self, config_entry: ConfigEntry) -> None:
         """

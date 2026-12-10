@@ -41,7 +41,7 @@ Copy `custom_components/samsung_ac_local` to your HA `config/custom_components/`
 
 1. Go to Settings > Devices & Services > Add Integration
 2. Search for "Samsung AC Local"
-3. Enter the AC's IP address
+3. Enter the AC's IP address (and optionally a DTLS port; leave blank to auto-discover via `/oic/res`)
 4. The integration will test the connection during setup
 
 That's it. No certificate generation or file management needed.
@@ -49,6 +49,7 @@ That's it. No certificate generation or file management needed.
 ### Options
 
 - **Polling interval** (default 30s): configurable via integration options after setup
+- **DTLS port** (optional): leave blank to auto-discover via plain CoAP `/oic/res`, or enter an explicit port override
 
 ## How it works
 
@@ -61,7 +62,7 @@ SmartThings cloud control continues to work in parallel.
 
 ## Supported models
 
-Tested on Samsung WindFree 2 (AR series). Should work with any Samsung OCF air conditioner that uses DTLS/CoAP on port 49154 after SmartThings pairing.
+Tested on Samsung WindFree 2 (AR series) and ARTIK051-based Samsung OCF room air conditioners/heat pumps. Auto-discovers the DTLS port via plain CoAP `/oic/res` (default port 49154, fallback scan 49152–49165, or manual override).
 
 ## Credits
 

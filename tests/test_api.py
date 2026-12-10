@@ -1235,9 +1235,52 @@ class TestPortDiscovery:
             mock_discover.assert_not_called()
             mock_sock.connect.assert_called_once_with(("192.168.1.100", 49159))
 
+    def test_probe_discovery_port_ignores_other_host_and_parses_cbor(self) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        payload = [{"href": "/power/vs/0", "p": {"sec": True, "port": 49155}}]
+        valid_reply = bytes([0x61, (2 << 5) | 5, 0x00, 0x01, 0x01])
+        valid_reply += b"\xff" + cbor2.dumps(payload)
+        spoofed_reply = bytes([0x61, (2 << 5) | 5, 0x00, 0x01, 0x01])
+        spoofed_reply += b"\xff" + cbor2.dumps([{"p": {"sec": True, "port": 49999}}])
+
+        with patch(
+            "custom_components.samsung_ac_local.api.socket.socket"
+        ) as mock_socket_cls:
+            mock_sock = MagicMock()
+            mock_socket_cls.return_value = mock_sock
+            mock_sock.recvfrom.side_effect = [
+                (spoofed_reply, ("192.168.1.250", 49154)),
+                (valid_reply, ("192.168.1.100", 49154)),
+            ]
+            assert client._probe_discovery_port(49154) == 49155
+
+    def test_find_payload_offset_handles_truncated_extended_option(self) -> None:
+        # TKL=0, option byte 0xDD (ext delta/len=13) with no following bytes
+        assert (
+            SamsungACClient._find_payload_offset(bytes([0x60, 0x45, 0x00, 0x01, 0xDD]))
+            is None
+        )
+
 
 class TestCompatFixes:
     """Tests for CON ACKs, mode/temp fallbacks, 4.04 skip, and 4.00 mode check."""
+
+    @patch("custom_components.samsung_ac_local.api.select.select")
+    def test_drain_locked_drains_and_acks_stale_con(
+        self, mock_select: MagicMock
+    ) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        mock_conn = MagicMock()
+        mock_sock = MagicMock()
+        client._conn = mock_conn
+        client._sock = mock_sock
+
+        stale_con = bytes([0x41, (2 << 5) | 5, 0xAB, 0xCD, 0x01])
+        mock_select.side_effect = [([mock_sock], [], []), ([], [], [])]
+        mock_conn.recv.return_value = stale_con
+
+        client._drain_locked()
+        mock_conn.send.assert_called_once_with(bytes([0x60, 0x00, 0xAB, 0xCD]))
 
     @patch("custom_components.samsung_ac_local.api.select.select")
     def test_empty_ack_then_separate_con_response(self, mock_select: MagicMock) -> None:

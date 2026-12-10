@@ -560,7 +560,13 @@ class SamsungACClient:
             deadline = time.monotonic() + DISCOVERY_TIMEOUT
             while (remaining := deadline - time.monotonic()) > 0:
                 sock.settimeout(remaining)
-                data, _ = sock.recvfrom(8192)
+                data, sender_addr = sock.recvfrom(8192)
+                if (
+                    isinstance(sender_addr, tuple)
+                    and sender_addr
+                    and sender_addr[0] != self._host
+                ):
+                    continue
                 if not isinstance(data, bytes) or len(data) < 4:  # noqa: PLR2004
                     continue
                 if data[1] == 0:
@@ -759,17 +765,25 @@ class SamsungACClient:
 
             # Extended delta
             if delta == COAP_OPTION_EXT_THRESHOLD:
+                if pos >= len(data):
+                    return None
                 delta = data[pos] + COAP_OPTION_EXT_THRESHOLD
                 pos += 1
             elif delta == COAP_OPTION_EXT_TWO_BYTE:
+                if pos + 2 > len(data):
+                    return None
                 delta = int.from_bytes(data[pos : pos + 2]) + 269
                 pos += 2
 
             # Extended length
             if length == COAP_OPTION_EXT_THRESHOLD:
+                if pos >= len(data):
+                    return None
                 length = data[pos] + COAP_OPTION_EXT_THRESHOLD
                 pos += 1
             elif length == COAP_OPTION_EXT_TWO_BYTE:
+                if pos + 2 > len(data):
+                    return None
                 length = int.from_bytes(data[pos : pos + 2]) + 269
                 pos += 2
 
@@ -881,14 +895,22 @@ class SamsungACClient:
     # --- Convenience wrappers (private) ---
     def _get(self, resource: Resource) -> dict | None:
         """GET a resource, returning the parsed payload or None."""
-        if resource in self._unsupported_resources:
-            return None
-
         with self._lock:
+            if resource in self._unsupported_resources:
+                return None
+
             try:
                 code, data = self._request_locked(COAP_GET, resource.value)
             except (SamsungACConnectionError, SamsungACRequestError) as err:
                 LOGGER.warning("GET %s failed: %s", resource.value, err)
+                return None
+
+            if code == "4.04":
+                self._unsupported_resources.add(resource)
+                LOGGER.debug(
+                    "GET %s returned 4.04; skipping future polls until reconnect",
+                    resource.value,
+                )
                 return None
 
         if code and code.startswith("2."):
@@ -897,14 +919,6 @@ class SamsungACClient:
 
             LOGGER.debug(
                 "GET %s returned non-dict payload: %s", resource.value, type(data)
-            )
-            return None
-
-        if code == "4.04":
-            self._unsupported_resources.add(resource)
-            LOGGER.debug(
-                "GET %s returned 4.04; skipping future polls until reconnect",
-                resource.value,
             )
             return None
 
@@ -932,7 +946,7 @@ class SamsungACClient:
             return False, code
 
         response = data.get("controlResponse") if isinstance(data, dict) else None
-        if not response:
+        if not isinstance(response, dict) or not response:
             # Some units answer 2.04 Changed without a controlResponse body.
             LOGGER.debug(
                 "POST %s: 2.04 without controlResponse: %s", resource.value, data

@@ -6,7 +6,7 @@ Home Assistant custom integration for local control of Samsung OCF air condition
 
 - Run all checks: `scripts/check`
 - Tests only: `.venv/bin/pytest tests/`
-- Lint/format: `.venv/bin/ruff check . && .venv/bin/ruff format --check .`
+- Lint/format: `.venv/bin/ruff check custom_components tests && .venv/bin/ruff format --check custom_components tests`
 
 ## Hard rules
 
