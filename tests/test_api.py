@@ -45,8 +45,8 @@ from custom_components.samsung_ac_local.const import (
     SwingMode,
 )
 
-FAKE_CERT = "-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----"
-FAKE_KEY = "-----BEGIN EC PRIVATE KEY-----\nfake\n-----END EC PRIVATE KEY-----"
+FAKE_CERT = "fake-certificate-pem"
+FAKE_KEY = "fake-private-key-pem"
 
 
 @pytest.fixture
