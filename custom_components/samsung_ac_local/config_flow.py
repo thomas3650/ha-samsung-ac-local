@@ -22,11 +22,15 @@ from .const import DOMAIN, LOGGER
 from .coordinator import DEFAULT_POLL_INTERVAL
 
 CONF_HOST = "host"
+CONF_PORT = "port"
 CONF_POLL_INTERVAL = "poll_interval"
+
+PORT_VALIDATOR = vol.All(vol.Coerce(int), vol.Range(min=1, max=65535))
 
 STEP_USER_DATA_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_HOST): str,
+        vol.Optional(CONF_PORT): PORT_VALIDATOR,
     }
 )
 
@@ -82,7 +86,12 @@ class SamsungACLocalConfigFlow(ConfigFlow, domain=DOMAIN):
         Uses the bundled certificate with the Samsung cloud UUID.
         Returns an error key on failure, None on success.
         """
-        client = SamsungACClient(user_input[CONF_HOST], CERT_PEM, KEY_PEM)
+        client = SamsungACClient(
+            user_input[CONF_HOST],
+            CERT_PEM,
+            KEY_PEM,
+            port=user_input.get(CONF_PORT),
+        )
         try:
             client.connect()
         except SamsungACConnectionError:
@@ -115,10 +124,23 @@ class SamsungACOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Handle the options form."""
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            data = dict(user_input)
+            if CONF_PORT not in data and CONF_PORT in self._config_entry.data:
+                data[CONF_PORT] = None
+            return self.async_create_entry(data=data)
 
         current_interval = self._config_entry.options.get(
             CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL
+        )
+        current_port = (
+            self._config_entry.options.get(CONF_PORT)
+            if CONF_PORT in self._config_entry.options
+            else self._config_entry.data.get(CONF_PORT)
+        )
+        port_field = (
+            vol.Optional(CONF_PORT, description={"suggested_value": current_port})
+            if current_port is not None
+            else vol.Optional(CONF_PORT)
         )
 
         return self.async_show_form(
@@ -128,6 +150,7 @@ class SamsungACOptionsFlow(OptionsFlow):
                     vol.Required(CONF_POLL_INTERVAL, default=current_interval): vol.All(
                         int, vol.Range(min=5, max=300)
                     ),
+                    port_field: PORT_VALIDATOR,
                 }
             ),
         )

@@ -28,10 +28,15 @@ from .const import (
     COAP_OPTION_EXT_TWO_BYTE,
     COAP_PAYLOAD_MARKER,
     COAP_POST,
+    DISCOVERY_DEFAULT_PORT,
+    DISCOVERY_SCAN_END,
+    DISCOVERY_SCAN_START,
+    DISCOVERY_TIMEOUT,
     DTLS_PORT,
     FAN_INDEX_TO_MODE,
     FAN_MODE_TO_INDEX,
     LOGGER,
+    OCF_DISCOVERY_PATH,
     SAMSUNG_PREFIX,
     AirPurifyMode,
     AutoCleanAction,
@@ -158,7 +163,7 @@ class SamsungACClient:
         host: str,
         cert_pem: str,
         key_pem: str,
-        port: int = DTLS_PORT,
+        port: int | None = None,
     ) -> None:
         """
         Initialize the client.
@@ -167,11 +172,13 @@ class SamsungACClient:
             host: AC IP address on the local network.
             cert_pem: Client certificate in PEM format.
             key_pem: Client EC private key in PEM format (no passphrase).
-            port: AC DTLS port (default 49154).
+            port: Optional AC DTLS port. If omitted, discovered via /oic/res
+                with fallback to DTLS_PORT (49154).
 
         """
         self._host = host
-        self._port = port
+        self._configured_port = port
+        self._port = port if port is not None else DTLS_PORT
         self._cert_pem = cert_pem
         self._key_pem = key_pem
 
@@ -179,6 +186,7 @@ class SamsungACClient:
         self._sock: socket.socket | None = None
         self._mid: int = 0
         self._lock = threading.Lock()
+        self._unsupported_resources: set[Resource] = set()
 
     @property
     def host(self) -> str:
@@ -302,14 +310,34 @@ class SamsungACClient:
         """
         Set the HVAC operating mode.
 
+        Some units answer 4.00 Bad Request when asked to switch to the mode
+        they are already in; on 4.00, re-read mode/vs/0 and treat as success
+        if the mode already matches.
+
         Args:
             mode: One of Auto, Cool, Dry, Fan, Heat.
 
         Returns:
-            True if the AC accepted the command.
+            True if the AC accepted the command or is already in that mode.
 
         """
-        return self._post(Resource.MODE, {f"{SAMSUNG_PREFIX}modes": [mode.value]})
+        ok, code = self._post_with_code(
+            Resource.MODE, {f"{SAMSUNG_PREFIX}modes": [mode.value]}
+        )
+        if ok:
+            return True
+
+        if code == "4.00":
+            data = self._get(Resource.MODE)
+            if data and _parse_hvac_mode(data) == mode:
+                LOGGER.debug(
+                    "POST %s returned 4.00, but AC is already in mode %s",
+                    Resource.MODE.value,
+                    mode.value,
+                )
+                return True
+
+        return False
 
     def set_target_temperature(self, temp: float) -> bool:
         """
@@ -487,9 +515,81 @@ class SamsungACClient:
             return self._request_locked(COAP_POST, path, payload)
 
     # --- Connection management (private, caller must hold lock) ---
+    def _discover_dtls_port(self) -> int | None:
+        """
+        Discover the AC's DTLS port by querying plain CoAP /oic/res.
+
+        Queries the default plain CoAP port first, then scans the small
+        ephemeral range if no response arrives.
+        """
+        candidate_ports = [
+            DISCOVERY_DEFAULT_PORT,
+            *[
+                port
+                for port in range(DISCOVERY_SCAN_START, DISCOVERY_SCAN_END + 1)
+                if port != DISCOVERY_DEFAULT_PORT
+            ],
+        ]
+        for probe_port in candidate_ports:
+            dtls_port = self._probe_discovery_port(probe_port)
+            if dtls_port is not None:
+                LOGGER.debug(
+                    "Discovered DTLS port %d for %s via plain CoAP port %d",
+                    dtls_port,
+                    self._host,
+                    probe_port,
+                )
+                return dtls_port
+
+        LOGGER.debug(
+            "DTLS port discovery for %s found no /oic/res response; using %d",
+            self._host,
+            DTLS_PORT,
+        )
+        return None
+
+    def _probe_discovery_port(self, probe_port: int) -> int | None:
+        """Send a plain CoAP GET /oic/res with a token to one UDP port."""
+        msg = self._build_message(COAP_GET, OCF_DISCOVERY_PATH)
+        expected_token = bytes([self._mid & 0xFF])
+
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.settimeout(DISCOVERY_TIMEOUT)
+            sock.sendto(msg, (self._host, probe_port))
+            deadline = time.monotonic() + DISCOVERY_TIMEOUT
+            while (remaining := deadline - time.monotonic()) > 0:
+                sock.settimeout(remaining)
+                data, _ = sock.recvfrom(8192)
+                if not isinstance(data, bytes) or len(data) < 4:  # noqa: PLR2004
+                    continue
+                if data[1] == 0:
+                    continue
+                tkl = data[0] & 0x0F
+                if len(data) < 4 + tkl or data[4 : 4 + tkl] != expected_token:
+                    continue
+                code, payload = self._parse_response(data)
+                if code.startswith("2."):
+                    return _extract_dtls_port(payload)
+                return None
+        except OSError:
+            return None
+        finally:
+            with contextlib.suppress(OSError):
+                sock.close()
+
+        return None
+
     def _connect_locked(self) -> None:
         """Establish the DTLS connection."""
         self._disconnect_locked()
+        self._unsupported_resources.clear()
+
+        if self._configured_port is not None:
+            self._port = self._configured_port
+        else:
+            discovered = self._discover_dtls_port()
+            self._port = discovered if discovered is not None else DTLS_PORT
 
         ctx = SSL.Context(SSL.DTLS_CLIENT_METHOD)
         ctx.use_certificate(
@@ -617,7 +717,7 @@ class SamsungACClient:
 
         return msg
 
-    def _parse_response(self, data: bytes) -> tuple[str, dict | None]:
+    def _parse_response(self, data: bytes) -> tuple[str, Any]:
         """Extract the response code and optional CBOR payload."""
         code = f"{(data[1] >> 5) & 7}.{data[1] & 0x1F:02d}"
         payload = None
@@ -692,6 +792,8 @@ class SamsungACClient:
         for attempt in range(2):
             try:
                 self._ensure_connected()
+                # Drain stale replies so they are not read as this request's answer.
+                self._drain_locked()
                 msg = self._build_message(method, path, payload)
                 self._active_conn.send(msg)
                 return self._receive_response()
@@ -711,39 +813,77 @@ class SamsungACClient:
         # Unreachable but satisfies type checkers
         return None, None
 
-    def _receive_response(self) -> tuple[str, dict | None]:
-        """Wait for a CoAP response within the retry/timeout budget."""
-        expected_token = self._mid & 0xFF
-        # CoAP header is 4 bytes + 1 byte token (TKL=1)
-        token_offset = 4
-        min_response_len = token_offset + 1
+    def _ack_if_confirmable(self, data: bytes) -> None:
+        """
+        Acknowledge a confirmable (CON) message from the AC.
 
-        for _ in range(self._max_retries):
-            ready, _, _ = select.select([self._active_sock], [], [], self._recv_timeout)
+        Some units send separate CON responses; left unacknowledged, the unit
+        retransmits them and they pile up on the socket.
+        """
+        if len(data) >= 4 and (data[0] >> 4) & 0x03 == 0:  # noqa: PLR2004
+            with contextlib.suppress(SSL.Error, OSError):
+                # Ver=1, Type=ACK, TKL=0, Code=0.00, same message ID
+                self._active_conn.send(bytes([0x60, 0x00]) + data[2:4])
+
+    def _drain_locked(self) -> None:
+        """Read and discard any stale datagrams already queued on the socket."""
+        sock = self._active_sock
+        while select.select([sock], [], [], 0)[0]:
+            try:
+                data = self._active_conn.recv(4096)
+            except SSL.WantReadError:
+                return
+            self._ack_if_confirmable(data)
+            LOGGER.debug("Drained stale datagram: %s", data[:8].hex())
+
+    def _receive_response(self) -> tuple[str, Any]:
+        """
+        Wait for the CoAP response matching the last request token.
+
+        Uses a monotonic deadline instead of counting datagrams, so empty
+        ACKs and stale replies do not consume retry attempts.
+        """
+        expected_token = bytes([self._mid & 0xFF])
+        deadline = time.monotonic() + self._recv_timeout * self._max_retries
+
+        while (remaining := deadline - time.monotonic()) > 0:
+            ready, _, _ = select.select([self._active_sock], [], [], remaining)
             if not ready:
+                break
+
+            try:
+                data = self._active_conn.recv(4096)
+            except SSL.WantReadError:
                 continue
 
-            data = self._active_conn.recv(4096)
+            self._ack_if_confirmable(data)
+            if len(data) < 4:  # noqa: PLR2004
+                continue
 
-            # Validate token matches our request
-            if len(data) < min_response_len or data[token_offset] != expected_token:
+            tkl = data[0] & 0x0F
+            # Empty ACK (code 0.00): the real reply follows separately
+            if data[1] == 0:
+                continue
+
+            if len(data) < 4 + tkl or data[4 : 4 + tkl] != expected_token:
                 LOGGER.debug(
-                    "Discarding mismatched response (expected token %02x, got %s)",
-                    expected_token,
-                    data[token_offset : token_offset + 1].hex()
-                    if len(data) > token_offset
-                    else "short",
+                    "Discarding mismatched response (expected token %s, got %s)",
+                    expected_token.hex(),
+                    data[4 : 4 + tkl].hex() or "none",
                 )
                 continue
 
             return self._parse_response(data)
 
-        msg = f"No response after {self._max_retries} attempts"
+        msg = f"No response within {self._recv_timeout * self._max_retries:.0f}s"
         raise SamsungACRequestError(msg)
 
     # --- Convenience wrappers (private) ---
     def _get(self, resource: Resource) -> dict | None:
         """GET a resource, returning the parsed payload or None."""
+        if resource in self._unsupported_resources:
+            return None
+
         with self._lock:
             try:
                 code, data = self._request_locked(COAP_GET, resource.value)
@@ -760,30 +900,49 @@ class SamsungACClient:
             )
             return None
 
+        if code == "4.04":
+            self._unsupported_resources.add(resource)
+            LOGGER.debug(
+                "GET %s returned 4.04; skipping future polls until reconnect",
+                resource.value,
+            )
+            return None
+
         LOGGER.debug("GET %s returned %s", resource.value, code)
         return None
 
     def _post(self, resource: Resource, payload: dict) -> bool:
         """POST to a resource, returning True if the AC accepted the command."""
+        ok, _ = self._post_with_code(resource, payload)
+        return ok
+
+    def _post_with_code(
+        self, resource: Resource, payload: dict
+    ) -> tuple[bool, str | None]:
+        """POST to a resource, returning (accepted, response_code)."""
         with self._lock:
             try:
                 code, data = self._request_locked(COAP_POST, resource.value, payload)
             except (SamsungACConnectionError, SamsungACRequestError) as err:
                 LOGGER.error("POST %s failed: %s", resource.value, err)
-                return False
+                return False, None
 
         if code != "2.04":
             LOGGER.warning("POST %s returned code %s", resource.value, code)
-            return False
+            return False, code
 
         response = data.get("controlResponse") if isinstance(data, dict) else None
         if not response:
-            LOGGER.warning("POST %s: no controlResponse in reply", resource.value)
-            return False
+            # Some units answer 2.04 Changed without a controlResponse body.
+            LOGGER.debug(
+                "POST %s: 2.04 without controlResponse: %s", resource.value, data
+            )
+            return True, code
 
-        return (
+        accepted = (
             response.get("result") is True or response.get("errorCode") == "unchanged"
         )
+        return accepted, code
 
     # --- Status polling helpers (private) ---
     def _poll_power(self, status: ACStatus) -> None:
@@ -797,7 +956,8 @@ class SamsungACClient:
         if not data:
             return
 
-        status.hvac_mode = _parse_enum(HvacMode, data.get("workingMode"))
+        LOGGER.debug("mode/vs/0 payload: %s", data)
+        status.hvac_mode = _parse_hvac_mode(data)
         status.beep = _parse_beep(data)
         status.supported_modes = _parse_enum_list(
             HvacMode, _samsung_val(data, "supportedModes")
@@ -832,6 +992,13 @@ class SamsungACClient:
                     status.temperature_max = _to_float(_samsung_val(item, "maximum"))
 
                 status.temperature_step = _to_float(_samsung_val(item, "increment"))
+
+        # Some units do not expose temperatures/vs/0; fall back to desired resource.
+        if status.target_temperature is None:
+            data = self._get(Resource.TEMPERATURE_DESIRED)
+            LOGGER.debug("temperature/desired/0 payload: %s", data)
+            if data:
+                status.target_temperature = _to_float(data.get("temperature"))
 
     def _poll_fan(self, status: ACStatus) -> None:
         data = self._get(Resource.WIND_STRENGTH)
@@ -1058,5 +1225,64 @@ def _parse_beep(data: dict) -> BeepVolume | None:
         if isinstance(opt, str) and opt.startswith("Volume_"):
             with contextlib.suppress(ValueError):
                 return BeepVolume(opt)
+
+    return None
+
+
+def _parse_hvac_mode(data: dict) -> HvacMode | None:
+    """Extract current HVAC mode from a mode/vs/0 payload."""
+    mode = _parse_enum(HvacMode, data.get("workingMode"))
+    if mode is None:
+        modes = _samsung_val(data, "modes")
+        if isinstance(modes, list) and modes:
+            mode = _parse_enum(HvacMode, modes[0])
+    return mode
+
+
+_MAX_PORT = 65535
+
+
+def _is_valid_port(value: Any) -> bool:
+    """Return True if value is a valid UDP/TCP port number."""
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 1 <= value <= _MAX_PORT
+    )
+
+
+def _iter_ocf_resources(payload: Any) -> list[dict[str, Any]]:
+    """Flatten resource dicts from an OCF /oic/res payload."""
+    entries = payload if isinstance(payload, list) else [payload]
+    items: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        links = entry.get("links")
+        if isinstance(links, list):
+            items.extend(link for link in links if isinstance(link, dict))
+        items.append(entry)
+    return items
+
+
+def _extract_dtls_port(payload: Any) -> int | None:
+    """Extract the secure (DTLS) port from an OCF /oic/res CBOR payload."""
+    for item in _iter_ocf_resources(payload):
+        policy = item.get("p")
+        if isinstance(policy, dict) and policy.get("sec") is True:
+            port = policy.get("port")
+            if _is_valid_port(port):
+                return port
+
+        endpoints = item.get("eps")
+        if not isinstance(endpoints, list):
+            continue
+        for ep in endpoints:
+            uri = ep.get("ep") if isinstance(ep, dict) else None
+            if isinstance(uri, str) and uri.startswith("coaps://"):
+                _, _, port_str = uri.rpartition(":")
+                port = _to_int(port_str)
+                if _is_valid_port(port):
+                    return port
 
     return None

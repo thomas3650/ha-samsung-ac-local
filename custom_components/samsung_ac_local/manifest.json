@@ -1,11 +1,11 @@
 {
   "domain": "samsung_ac_local",
   "name": "Samsung AC Local",
-  "codeowners": ["@karelkryda"],
+  "codeowners": ["@thomas3650"],
   "config_flow": true,
-  "documentation": "https://github.com/karelkryda/ha-samsung-ac-local",
+  "documentation": "https://github.com/thomas3650/ha-samsung-ac-local",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/karelkryda/ha-samsung-ac-local/issues",
+  "issue_tracker": "https://github.com/thomas3650/ha-samsung-ac-local/issues",
   "requirements": ["cbor2==6.1.3"],
-  "version": "1.2.0"
+  "version": "1.3.0"
 }

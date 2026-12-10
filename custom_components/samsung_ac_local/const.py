@@ -14,6 +14,11 @@ DOMAIN = "samsung_ac_local"
 
 # Network
 DTLS_PORT = 49154
+DISCOVERY_DEFAULT_PORT = 49154
+DISCOVERY_SCAN_START = 49152
+DISCOVERY_SCAN_END = 49165
+DISCOVERY_TIMEOUT = 0.5
+OCF_DISCOVERY_PATH = "oic/res"
 
 # Samsung global cloud server UUID (has full ACL access on any paired device)
 SAMSUNG_CLOUD_UUID = "ab0b0ac4-aae9-4958-a04d-8ec36fe1b2f9"
