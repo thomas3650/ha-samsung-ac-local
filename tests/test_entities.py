@@ -706,6 +706,59 @@ class TestUnsupportedEntities:
         ):
             assert _get_entity_id(hass, platform, f"{DEVICE_ID}_{key}")
 
+    async def test_registered_entity_created_without_value(
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        mock_status: ACStatus,
+    ) -> None:
+        """An entity already in the registry is created even with no value yet."""
+        entry = await _setup(hass, mock_client)
+        assert _get_entity_id(hass, "sensor", f"{DEVICE_ID}_sleep_timer_minutes")
+
+        # The field is missing after a restart, e.g. while its feature is idle
+        mock_status.sleep_timer_minutes = None
+        with patch(
+            "custom_components.samsung_ac_local.SamsungACClient",
+            return_value=mock_client,
+        ):
+            await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+        entity_id = _get_entity_id(hass, "sensor", f"{DEVICE_ID}_sleep_timer_minutes")
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == "unknown"
+
+    async def test_entity_added_once_over_several_polls(
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        mock_status: ACStatus,
+    ) -> None:
+        """A late entity is added once, however many polls carry its value."""
+        entry = await _setup(hass, mock_client)
+        for fan in (FanMode.LOW, FanMode.HIGH):
+            mock_client.get_status.return_value = replace(
+                mock_status, air_purify=AirPurifyMode.OFF, fan_mode=fan
+            )
+            await entry.runtime_data.coordinator.async_refresh()
+            await hass.async_block_till_done()
+
+        unique_id = f"{DEVICE_ID}_air_purify"
+        assert (
+            len(
+                [
+                    e
+                    for e in er.async_entries_for_config_entry(
+                        er.async_get(hass), entry.entry_id
+                    )
+                    if e.unique_id == unique_id
+                ]
+            )
+            == 1
+        )
+        assert len(hass.states.async_entity_ids("switch")) == 4
+
 
 class TestButtonCommands:
     """Tests for button entity press actions."""

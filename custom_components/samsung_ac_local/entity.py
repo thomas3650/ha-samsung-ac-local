@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity, EntityDescription
 
 if TYPE_CHECKING:
@@ -26,10 +27,26 @@ def add_supported_entities[D: EntityDescription](
     Units differ in what they serve: a resource the unit answers with 4.04,
     or a field it leaves out, would otherwise give an entity that stays
     unknown for good. The listener keeps watching, so an entity whose first
-    read failed is added on the first poll that has a value.
+    read failed is added on the first poll that has a value. An entity
+    already in the registry is added at once: some fields may only appear
+    while their feature runs, and such an entity must survive a restart.
     """
     coordinator = entry.runtime_data.coordinator
-    pending = list(descriptions)
+    registry = er.async_get(coordinator.hass)
+    registered = {
+        reg_entry.unique_id
+        for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+    pending: list[D] = []
+    known: list[Entity] = []
+    for description in descriptions:
+        entity = create(description)
+        if entity.unique_id in registered:
+            known.append(entity)
+        else:
+            pending.append(description)
+    if known:
+        async_add_entities(known)
 
     @callback
     def _add_supported() -> None:
