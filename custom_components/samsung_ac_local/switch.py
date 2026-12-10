@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, AirPurifyMode, AutoCleanSetting, BeepVolume, LightMode
 from .coordinator import SamsungACCoordinator
+from .entity import add_supported_entities
 
 if TYPE_CHECKING:
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -85,9 +86,14 @@ async def async_setup_entry(
     """Set up Samsung AC switch entities."""
     data: SamsungACData = entry.runtime_data
     device_id = data.device_info.mac_wifi or data.client.host
-    async_add_entities(
-        SamsungACSwitch(data.coordinator, data.client, description, device_id)
-        for description in SWITCHES
+    add_supported_entities(
+        entry,
+        async_add_entities,
+        SWITCHES,
+        lambda d: d.status_attr,
+        lambda description: SamsungACSwitch(
+            data.coordinator, data.client, description, device_id
+        ),
     )
 
 

@@ -18,6 +18,7 @@ Local control of Samsung OCF air conditioners via DTLS/CoAP - no cloud, no Smart
 - Switches: display light, beep, air purify, auto-clean
 - Binary sensors: cloud connection status, auto-clean activity, freeze wash activity
 - Buttons: start/stop auto-clean cycle, start/stop freeze wash
+- Only what your unit supports: an entity appears once the unit reports a value for it, so features your model lacks (freeze wash, AI sleep, display light, …) don't show as permanently unknown
 
 ## Requirements
 

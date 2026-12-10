@@ -3,6 +3,7 @@ Tests for Samsung AC Local entity
 platforms (climate, sensor, switch, binary_sensor).
 """
 
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -31,6 +32,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.samsung_ac_local.api import ACStatus
 from custom_components.samsung_ac_local.const import (
     DOMAIN,
     AirPurifyMode,
@@ -55,6 +57,11 @@ async def setup_integration(
     mock_client: MagicMock,
 ) -> MockConfigEntry:
     """Set up the Samsung AC Local integration with a mocked client."""
+    return await _setup(hass, mock_client)
+
+
+async def _setup(hass: HomeAssistant, mock_client: MagicMock) -> MockConfigEntry:
+    """Set up the integration; tests that change the status first call this."""
     with patch(
         "custom_components.samsung_ac_local.SamsungACClient",
     ) as mock_cls:
@@ -460,17 +467,36 @@ class TestSwitchesState:
         assert state is not None
         assert state.state == STATE_ON
 
-    async def test_air_purify_switch_unknown(
+    async def test_air_purify_switch_not_created_without_value(
         self,
         hass: HomeAssistant,
         setup_integration: MockConfigEntry,
     ) -> None:
-        """Air purify switch reports unknown when value is None."""
+        """A switch whose status field is None is not created."""
         _ = setup_integration
+        registry = er.async_get(hass)
+        unique_id = f"{DEVICE_ID}_air_purify"
+        assert registry.async_get_entity_id("switch", DOMAIN, unique_id) is None
+
+    async def test_air_purify_switch_added_when_value_arrives(
+        self,
+        hass: HomeAssistant,
+        setup_integration: MockConfigEntry,
+        mock_client: MagicMock,
+        mock_status: ACStatus,
+    ) -> None:
+        """A switch skipped at setup is added on the first poll with a value."""
+        # A new object, as the client returns: equal data notifies no listener
+        mock_client.get_status.return_value = replace(
+            mock_status, air_purify=AirPurifyMode.OFF
+        )
+        await setup_integration.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
         entity_id = _get_entity_id(hass, "switch", f"{DEVICE_ID}_air_purify")
         state = hass.states.get(entity_id)
         assert state is not None
-        assert state.state == "unknown"
+        assert state.state == STATE_OFF
 
 
 class TestSwitchCommands:
@@ -548,10 +574,11 @@ class TestSwitchCommands:
         self,
         hass: HomeAssistant,
         mock_client: MagicMock,
-        setup_integration: MockConfigEntry,
+        mock_status: ACStatus,
     ) -> None:
         """Turning on air purify calls set_air_purify with AirPurifyMode.ON."""
-        _ = setup_integration
+        mock_status.air_purify = AirPurifyMode.OFF
+        await _setup(hass, mock_client)
         entity_id = _get_entity_id(hass, "switch", f"{DEVICE_ID}_air_purify")
         await hass.services.async_call(
             SWITCH_DOMAIN,
@@ -646,6 +673,38 @@ class TestBinarySensorsState:
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == STATE_OFF
+
+
+class TestUnsupportedEntities:
+    """Entities whose status field the unit never reports are not created."""
+
+    async def test_unsupported_sensors_and_buttons_skipped(
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        mock_status: ACStatus,
+    ) -> None:
+        """Freeze wash and AI sleep entities are skipped when the unit lacks them."""
+        mock_status.freeze_wash_active = None
+        mock_status.freeze_wash_progress = None
+        mock_status.ai_sleep_active = None
+        await _setup(hass, mock_client)
+
+        registry = er.async_get(hass)
+        for platform, key in (
+            ("sensor", "freeze_wash_progress"),
+            ("binary_sensor", "freeze_wash_active"),
+            ("binary_sensor", "ai_sleep_active"),
+            ("button", "start_freeze_wash"),
+            ("button", "stop_freeze_wash"),
+        ):
+            unique_id = f"{DEVICE_ID}_{key}"
+            assert registry.async_get_entity_id(platform, DOMAIN, unique_id) is None
+        for platform, key in (
+            ("sensor", "outdoor_temperature"),
+            ("button", "start_auto_clean"),
+        ):
+            assert _get_entity_id(hass, platform, f"{DEVICE_ID}_{key}")
 
 
 class TestButtonCommands:
