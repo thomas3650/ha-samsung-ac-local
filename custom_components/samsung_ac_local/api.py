@@ -159,6 +159,8 @@ class SamsungACClient:
     _recv_timeout: float = 3.0
     # Receive attempts per request before declaring failure
     _max_retries: int = 2
+    # Consecutive request timeouts before tearing down and reconnecting DTLS
+    _timeout_reconnect_threshold: int = 2
 
     def __init__(
         self,
@@ -189,6 +191,8 @@ class SamsungACClient:
         self._mid: int = 0
         self._lock = threading.Lock()
         self._unsupported_resources: set[Resource] = set()
+        self._consecutive_timeouts: int = 0
+        self._response_count: int = 0
 
     @property
     def host(self) -> str:
@@ -227,6 +231,9 @@ class SamsungACClient:
             ACStatus dataclass with current AC state.
 
         """
+        with self._lock:
+            responses_before = self._response_count
+
         status = ACStatus()
         self._poll_power(status)
         self._poll_mode(status)
@@ -245,6 +252,17 @@ class SamsungACClient:
         self._poll_ai_sleep(status)
         self._poll_mute_once(status)
         self._poll_cloud_connected(status)
+
+        with self._lock:
+            got_response = self._response_count > responses_before
+
+        if not got_response:
+            self.disconnect()
+            msg = f"No responses received from AC at {self._host} during status poll"
+            raise SamsungACRequestError(msg)
+
+        if status.power is None:
+            self._poll_power(status)
 
         return status
 
@@ -330,7 +348,11 @@ class SamsungACClient:
             return True
 
         if code == "4.00":
-            data = self._get(Resource.MODE)
+            try:
+                data = self._get(Resource.MODE)
+            except SamsungACConnectionError as err:
+                LOGGER.error("GET %s failed: %s", Resource.MODE.value, err)
+                return False
             if data and _parse_hvac_mode(data) == mode:
                 LOGGER.debug(
                     "POST %s returned 4.00, but AC is already in mode %s",
@@ -701,6 +723,8 @@ class SamsungACClient:
 
     def _disconnect_locked(self) -> None:
         """Close the DTLS connection and release the socket."""
+        self._consecutive_timeouts = 0
+
         if self._conn is not None:
             with contextlib.suppress(SSL.Error, OSError):
                 self._conn.shutdown()
@@ -880,7 +904,7 @@ class SamsungACClient:
         """
         Send a CoAP request and wait for the response.
 
-        Reconnects once on failure before raising.
+        Reconnects once on transport failure or consecutive timeouts before raising.
         """
         for attempt in range(2):
             try:
@@ -889,8 +913,21 @@ class SamsungACClient:
                 self._drain_locked()
                 msg = self._build_message(method, path, payload)
                 self._active_conn.send(msg)
-                return self._receive_response()
+                code, data = self._receive_response()
             except SamsungACRequestError:
+                self._consecutive_timeouts += 1
+                if (
+                    attempt == 0
+                    and self._consecutive_timeouts >= self._timeout_reconnect_threshold
+                ):
+                    LOGGER.warning(
+                        "%d consecutive timeouts on %s; reconnecting to %s",
+                        self._consecutive_timeouts,
+                        path,
+                        self._host,
+                    )
+                    self._disconnect_locked()
+                    continue
                 raise
             except SamsungACConnectionError:
                 raise
@@ -902,6 +939,10 @@ class SamsungACClient:
 
                 msg_str = f"Request to {path} failed after reconnect: {err}"
                 raise SamsungACRequestError(msg_str) from err
+            else:
+                self._consecutive_timeouts = 0
+                self._response_count += 1
+                return code, data
 
         # Unreachable but satisfies type checkers
         return None, None
@@ -980,7 +1021,7 @@ class SamsungACClient:
 
             try:
                 code, data = self._request_locked(COAP_GET, resource.value)
-            except (SamsungACConnectionError, SamsungACRequestError) as err:
+            except SamsungACRequestError as err:
                 LOGGER.warning("GET %s failed: %s", resource.value, err)
                 return None
 

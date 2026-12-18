@@ -535,10 +535,17 @@ class TestStatusPolling:
     def _poll(self, get_responses: dict) -> ACStatus:
         """Create a client, mock _get with canned responses, call get_status."""
         client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+
+        def fake_get(resource: Resource) -> dict | None:
+            data = get_responses.get(resource)
+            if data is not None:
+                client._response_count += 1
+            return data
+
         with patch.object(
             client,
             "_get",
-            side_effect=get_responses.get,
+            side_effect=fake_get,
         ):
             return client.get_status()
 
@@ -720,8 +727,8 @@ class TestStatusPolling:
         assert status.cloud_connected is True
 
     def test_missing_resources_leave_none(self) -> None:
-        """Fields remain None when resources return None."""
-        status = self._poll({})
+        """Fields remain None when their resources return None."""
+        status = self._poll({Resource.LIGHT: {"mode": "Off"}})
         assert status.power is None
         assert status.hvac_mode is None
         assert status.current_temperature is None
@@ -1123,16 +1130,18 @@ class TestGetWrapper:
             result = client._get(Resource.POWER)
         assert result is None
 
-    def test_get_connection_error_returns_none(self) -> None:
-        """Connection error returns None without raising."""
+    def test_get_connection_error_raises(self) -> None:
+        """Connection error propagates so polls fail fast."""
         client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
-        with patch.object(
-            client,
-            "_request_locked",
-            side_effect=SamsungACConnectionError("fail"),
+        with (
+            patch.object(
+                client,
+                "_request_locked",
+                side_effect=SamsungACConnectionError("fail"),
+            ),
+            pytest.raises(SamsungACConnectionError, match="fail"),
         ):
-            result = client._get(Resource.POWER)
-        assert result is None
+            client._get(Resource.POWER)
 
     def test_get_request_error_returns_none(self) -> None:
         """Request error returns None without raising."""
@@ -1144,6 +1153,165 @@ class TestGetWrapper:
         ):
             result = client._get(Resource.POWER)
         assert result is None
+
+
+class TestSessionRecovery:
+    """Tests for timeout-triggered DTLS reconnect and total poll failure."""
+
+    def _make_connected_client(self) -> SamsungACClient:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        client._conn = MagicMock()
+        client._sock = MagicMock()
+        return client
+
+    @patch("custom_components.samsung_ac_local.api.select.select")
+    def test_single_timeout_does_not_reconnect(self, mock_select: MagicMock) -> None:
+        """A single request timeout keeps the session open."""
+        client = self._make_connected_client()
+        mock_select.return_value = ([], [], [])
+
+        with (
+            patch.object(client, "_connect_locked") as mock_connect,
+            pytest.raises(SamsungACRequestError, match="No response within"),
+        ):
+            client._request_locked(COAP_GET, "power/vs/0")
+
+        mock_connect.assert_not_called()
+        assert client.connected is True
+        assert client._consecutive_timeouts == 1
+
+    @patch("custom_components.samsung_ac_local.api.select.select")
+    def test_consecutive_timeouts_reconnect_and_retry(
+        self, mock_select: MagicMock
+    ) -> None:
+        """Reaching the timeout threshold tears down, reconnects, and retries."""
+        client = self._make_connected_client()
+        new_conn = MagicMock()
+        new_sock = MagicMock()
+
+        # First call times out (_consecutive_timeouts -> 1, _mid -> 1).
+        mock_select.return_value = ([], [], [])
+        with pytest.raises(SamsungACRequestError, match="No response within"):
+            client._request_locked(COAP_GET, "power/vs/0")
+        assert client._consecutive_timeouts == 1
+
+        # Second call: attempt 0 times out (_mid -> 2, threshold=2 -> reconnect),
+        # attempt 1 sends with _mid -> 3 (token 0x03) and gets a valid reply.
+        response = bytes([0x61, (2 << 5) | 5, 0x00, 0x03, 0x03])
+        response += b"\xff" + cbor2.dumps({f"{SAMSUNG_PREFIX}power": "On"})
+        new_conn.recv.return_value = response
+
+        def select_side_effect(r: list, _w: list, _x: list, timeout: float) -> tuple:
+            if timeout == 0:
+                return ([], [], [])
+            if client._conn is new_conn:
+                return (r, [], [])
+            return ([], [], [])
+
+        mock_select.side_effect = select_side_effect
+
+        def do_connect() -> None:
+            client._conn = new_conn
+            client._sock = new_sock
+
+        with patch.object(client, "_connect_locked", side_effect=do_connect) as mock_c:
+            code, data = client._request_locked(COAP_GET, "mode/vs/0")
+
+        mock_c.assert_called_once()
+        assert code == "2.05"
+        assert data == {f"{SAMSUNG_PREFIX}power": "On"}
+        assert client._consecutive_timeouts == 0
+        assert client._response_count == 1
+
+    @patch("custom_components.samsung_ac_local.api.select.select")
+    def test_valid_response_resets_consecutive_timeouts(
+        self, mock_select: MagicMock
+    ) -> None:
+        """A valid response clears the consecutive timeout counter."""
+        client = self._make_connected_client()
+        client._consecutive_timeouts = 1
+
+        response = bytes([0x61, (2 << 5) | 5, 0x00, 0x01, 0x01])
+        response += b"\xff" + cbor2.dumps({"ok": True})
+        client._conn.recv.return_value = response  # type: ignore[union-attr]
+        mock_select.side_effect = lambda r, _w, _x, timeout: (
+            ([], [], []) if timeout == 0 else (r, [], [])
+        )
+
+        code, data = client._request_locked(COAP_GET, "power/vs/0")
+
+        assert code == "2.05"
+        assert data == {"ok": True}
+        assert client._consecutive_timeouts == 0
+        assert client._response_count == 1
+
+    def test_set_hvac_mode_handles_connection_error_on_400_fallback(self) -> None:
+        """set_hvac_mode returns False if the 4.00 fallback GET loses connection."""
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        with (
+            patch.object(client, "_post_with_code", return_value=(False, "4.00")),
+            patch.object(
+                client,
+                "_get",
+                side_effect=SamsungACConnectionError("handshake failed"),
+            ),
+        ):
+            assert client.set_hvac_mode(HvacMode.HEAT) is False
+
+    def test_get_status_aborts_immediately_on_connection_error(self) -> None:
+        """get_status stops polling on the first SamsungACConnectionError."""
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        calls: list[Resource] = []
+
+        def fake_get(resource: Resource) -> dict | None:
+            calls.append(resource)
+            msg = "DTLS handshake timed out"
+            raise SamsungACConnectionError(msg)
+
+        with (
+            patch.object(client, "_get", side_effect=fake_get),
+            pytest.raises(SamsungACConnectionError, match="DTLS handshake timed out"),
+        ):
+            client.get_status()
+
+        assert calls == [Resource.POWER]
+
+    def test_get_status_raises_and_disconnects_when_no_responses(self) -> None:
+        """get_status tears down and raises when zero endpoints respond."""
+        client = self._make_connected_client()
+
+        with (
+            patch.object(client, "_get", return_value=None),
+            pytest.raises(SamsungACRequestError, match="No responses received"),
+        ):
+            client.get_status()
+
+        assert client.connected is False
+
+    def test_get_status_repolls_power_after_mid_poll_recovery(self) -> None:
+        """If power timed out before a mid-poll reconnect, get_status re-polls power."""
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        power_calls = 0
+
+        def fake_get(resource: Resource) -> dict | None:
+            nonlocal power_calls
+            if resource == Resource.POWER:
+                power_calls += 1
+                if power_calls == 1:
+                    return None
+                client._response_count += 1
+                return {f"{SAMSUNG_PREFIX}power": "Off"}
+            if resource == Resource.MODE:
+                client._response_count += 1
+                return {f"{SAMSUNG_PREFIX}modes": ["Heat"]}
+            return None
+
+        with patch.object(client, "_get", side_effect=fake_get):
+            status = client.get_status()
+
+        assert power_calls == 2
+        assert status.power == Power.OFF
+        assert status.hvac_mode == HvacMode.HEAT
 
 
 class TestPortDiscovery:
