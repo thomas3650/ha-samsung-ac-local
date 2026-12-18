@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.1](https://github.com/thomas3650/ha-samsung-ac-local/compare/v1.4.0...v1.4.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* recover stale DTLS session on timeouts and mark entities unavailable ([#25](https://github.com/thomas3650/ha-samsung-ac-local/issues/25)) ([0441875](https://github.com/thomas3650/ha-samsung-ac-local/commit/0441875d0dafd50f01195c957ddf308c87350cc1))
+
 ## [1.4.0](https://github.com/thomas3650/ha-samsung-ac-local/compare/v1.3.1...v1.4.0) (2026-12-10)
 
 
