@@ -11,6 +11,8 @@ Reliable local control and monitoring of Samsung OCF air conditioners and heat p
 - **R3:** Support units that report HVAC mode only in `x.com.samsung.da.modes`, report setpoint only on `temperature/desired/0`, return `2.04` without `controlResponse`, or return `4.00` when writing the already-active HVAC mode.
 - **R4:** Skip polling resources that return `4.04` for the lifetime of the current connection.
 - **R5:** Create a sensor, binary sensor, switch or button only once the unit has reported a value for its status field, and add it later if the value first arrives on a later poll; an entity already in the entity registry is always created.
+- **R6:** Recover automatically from a stale DTLS session on consecutive request timeouts by tearing down the session and reconnecting (including `/oic/res` DTLS port re-discovery when auto-discovery is enabled), with exponential backoff on repeated poll failures until communication resumes.
+- **R7:** Mark all entities `unavailable` when a status poll receives no responses from the unit, rather than returning an empty `ACStatus` that reports sensors as `unknown` and the climate entity as `off`.
 
 ## Constraints
 
