@@ -119,3 +119,49 @@ async def test_coordinator_name(
 ) -> None:
     """Coordinator name includes the client host."""
     assert mock_client.host in coordinator.name
+
+
+async def test_backoff_on_consecutive_failures_and_reset(
+    hass: HomeAssistant,
+    coordinator: SamsungACCoordinator,
+    mock_status: ACStatus,
+) -> None:
+    """Consecutive failures exponentially back off up to 300s and reset on success."""
+    expected_intervals = [60, 120, 240, 300, 300]
+    failing_executor = AsyncMock(
+        side_effect=SamsungACRequestError("No responses received"),
+    )
+    with patch.object(hass, "async_add_executor_job", failing_executor):
+        for expected_seconds in expected_intervals:
+            with pytest.raises(UpdateFailed, match="Error communicating with AC"):
+                await coordinator._async_update_data()
+            assert coordinator.update_interval is not None
+            assert coordinator.update_interval.total_seconds() == expected_seconds
+
+    succeeding_executor = AsyncMock(return_value=mock_status)
+    with patch.object(hass, "async_add_executor_job", succeeding_executor):
+        result = await coordinator._async_update_data()
+
+    assert result is mock_status
+    assert coordinator.update_interval is not None
+    assert coordinator.update_interval.total_seconds() == DEFAULT_POLL_INTERVAL
+
+
+async def test_backoff_never_shortens_large_poll_interval(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+) -> None:
+    """A configured poll interval above MAX_BACKOFF_INTERVAL is not shortened."""
+    large_interval = 600
+    coord = SamsungACCoordinator(hass, mock_client, poll_interval=large_interval)
+    failing_executor = AsyncMock(
+        side_effect=SamsungACConnectionError("Connection lost"),
+    )
+    with (
+        patch.object(hass, "async_add_executor_job", failing_executor),
+        pytest.raises(UpdateFailed, match="Error communicating with AC"),
+    ):
+        await coord._async_update_data()
+
+    assert coord.update_interval is not None
+    assert coord.update_interval.total_seconds() == large_interval

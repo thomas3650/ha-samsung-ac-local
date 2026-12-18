@@ -27,12 +27,13 @@ from homeassistant.const import (
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
+    STATE_UNAVAILABLE,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.samsung_ac_local.api import ACStatus
+from custom_components.samsung_ac_local.api import ACStatus, SamsungACRequestError
 from custom_components.samsung_ac_local.const import (
     DOMAIN,
     AirPurifyMode,
@@ -98,6 +99,34 @@ class TestClimateState:
         """Climate entity reports 'cool' HVAC mode."""
         _ = setup_integration
         entity_id = _get_entity_id(hass, "climate", f"{DEVICE_ID}_climate")
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == HVACMode.COOL
+
+    async def test_climate_unavailable_on_poll_failure(
+        self,
+        hass: HomeAssistant,
+        setup_integration: MockConfigEntry,
+        mock_client: MagicMock,
+    ) -> None:
+        """Climate entity becomes unavailable (not 'off') on poll failure."""
+        entity_id = _get_entity_id(hass, "climate", f"{DEVICE_ID}_climate")
+        coordinator = setup_integration.runtime_data.coordinator
+
+        mock_client.get_status.side_effect = SamsungACRequestError(
+            "No responses received"
+        )
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
+
+        mock_client.get_status.side_effect = None
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == HVACMode.COOL
