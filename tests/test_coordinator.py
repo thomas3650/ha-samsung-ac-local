@@ -1,5 +1,6 @@
 """Tests for the Samsung AC Local coordinator."""
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -11,7 +12,7 @@ from custom_components.samsung_ac_local.api import (
     SamsungACConnectionError,
     SamsungACRequestError,
 )
-from custom_components.samsung_ac_local.const import FanMode, Power
+from custom_components.samsung_ac_local.const import LOGGER, FanMode, Power
 from custom_components.samsung_ac_local.coordinator import (
     DEFAULT_POLL_INTERVAL,
     SamsungACCoordinator,
@@ -35,15 +36,24 @@ async def test_successful_update(
     mock_client: MagicMock,
     mock_status: ACStatus,
 ) -> None:
-    """Successful poll populates coordinator.data."""
+    """Successful poll passes coordinator.data to get_status and returns status."""
     mock_executor = AsyncMock(return_value=mock_status)
     with patch.object(hass, "async_add_executor_job", mock_executor):
         result = await coordinator._async_update_data()
 
-    mock_executor.assert_called_once_with(mock_client.get_status)
+    mock_executor.assert_called_once_with(mock_client.get_status, None)
     assert result is mock_status
     assert result.current_temperature == mock_status.current_temperature
     assert result.target_temperature == mock_status.target_temperature
+
+    # Subsequent poll passes previous coordinator.data to get_status.
+    coordinator.data = mock_status
+    mock_executor.reset_mock()
+    with patch.object(hass, "async_add_executor_job", mock_executor):
+        result = await coordinator._async_update_data()
+
+    mock_executor.assert_called_once_with(mock_client.get_status, mock_status)
+    assert result is mock_status
 
 
 async def test_update_connection_error(
@@ -165,3 +175,90 @@ async def test_backoff_never_shortens_large_poll_interval(
 
     assert coord.update_interval is not None
     assert coord.update_interval.total_seconds() == large_interval
+
+
+async def test_single_transient_failure_keeps_previous_data_and_interval(
+    hass: HomeAssistant,
+    coordinator: SamsungACCoordinator,
+    mock_status: ACStatus,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One transient poll failure keeps previous data, base interval, and logs DEBUG."""
+    coordinator.data = mock_status
+    failing_executor = AsyncMock(
+        side_effect=SamsungACRequestError("No responses received"),
+    )
+
+    with (
+        patch.object(hass, "async_add_executor_job", failing_executor),
+        caplog.at_level(logging.DEBUG, logger=LOGGER.name),
+    ):
+        result = await coordinator._async_update_data()
+
+    assert result is mock_status
+    assert coordinator.update_interval is not None
+    assert coordinator.update_interval.total_seconds() == DEFAULT_POLL_INTERVAL
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert [r for r in caplog.records if r.levelno == logging.DEBUG]
+
+
+async def test_second_consecutive_failure_raises_update_failed_and_backs_off(
+    hass: HomeAssistant,
+    coordinator: SamsungACCoordinator,
+    mock_status: ACStatus,
+) -> None:
+    """Second consecutive failure raises UpdateFailed and starts exponential backoff."""
+    coordinator.data = mock_status
+    failing_executor = AsyncMock(
+        side_effect=SamsungACRequestError("No responses received"),
+    )
+
+    with patch.object(hass, "async_add_executor_job", failing_executor):
+        # 1st failure: tolerated, keeps previous data and 30s interval.
+        result = await coordinator._async_update_data()
+        assert result is mock_status
+        assert coordinator.update_interval is not None
+        assert coordinator.update_interval.total_seconds() == DEFAULT_POLL_INTERVAL
+
+        # 2nd+ failures raise UpdateFailed and back off 60 -> 120 -> 240 -> 300.
+        for expected_seconds in (60, 120, 240, 300):
+            with pytest.raises(UpdateFailed, match="Error communicating with AC"):
+                await coordinator._async_update_data()
+            assert coordinator.update_interval is not None
+            assert coordinator.update_interval.total_seconds() == expected_seconds
+
+    # Recovery resets consecutive failure counter and restores 30s interval.
+    succeeding_executor = AsyncMock(return_value=mock_status)
+    with patch.object(hass, "async_add_executor_job", succeeding_executor):
+        result = await coordinator._async_update_data()
+
+    assert result is mock_status
+    assert coordinator._consecutive_failures == 0
+    assert coordinator.update_interval is not None
+    assert coordinator.update_interval.total_seconds() == DEFAULT_POLL_INTERVAL
+
+    # After recovery, a fresh single transient failure is tolerated again.
+    with patch.object(hass, "async_add_executor_job", failing_executor):
+        result = await coordinator._async_update_data()
+    assert result is mock_status
+    assert coordinator.update_interval.total_seconds() == DEFAULT_POLL_INTERVAL
+
+
+async def test_initial_refresh_failure_raises_immediately(
+    hass: HomeAssistant,
+    coordinator: SamsungACCoordinator,
+) -> None:
+    """When coordinator.data is None, the very first failure raises UpdateFailed."""
+    assert coordinator.data is None
+    failing_executor = AsyncMock(
+        side_effect=SamsungACRequestError("No responses received"),
+    )
+
+    with (
+        patch.object(hass, "async_add_executor_job", failing_executor),
+        pytest.raises(UpdateFailed, match="Error communicating with AC"),
+    ):
+        await coordinator._async_update_data()
+
+    assert coordinator.update_interval is not None
+    assert coordinator.update_interval.total_seconds() == DEFAULT_POLL_INTERVAL * 2

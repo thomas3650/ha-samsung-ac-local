@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 DEFAULT_POLL_INTERVAL = 30
 MAX_BACKOFF_INTERVAL = 300
+UNAVAILABLE_FAILURE_THRESHOLD = 2
 
 
 class SamsungACCoordinator(DataUpdateCoordinator[ACStatus]):
@@ -80,9 +81,23 @@ class SamsungACCoordinator(DataUpdateCoordinator[ACStatus]):
     async def _async_update_data(self) -> ACStatus:
         """Fetch AC status via the blocking DTLS client."""
         try:
-            status = await self.hass.async_add_executor_job(self.client.get_status)
+            status = await self.hass.async_add_executor_job(
+                self.client.get_status, self.data
+            )
         except (SamsungACConnectionError, SamsungACRequestError) as err:
             self._consecutive_failures += 1
+            if (
+                self.data is not None
+                and self._consecutive_failures < UNAVAILABLE_FAILURE_THRESHOLD
+            ):
+                LOGGER.debug(
+                    "Transient poll failure (%d/%d) for %s: %s; keeping previous state",
+                    self._consecutive_failures,
+                    UNAVAILABLE_FAILURE_THRESHOLD,
+                    self.client.host,
+                    err,
+                )
+                return self.data
             current = self.update_interval or self._base_poll_interval
             cap = max(self._base_poll_interval, timedelta(seconds=MAX_BACKOFF_INTERVAL))
             self.update_interval = min(current * 2, cap)

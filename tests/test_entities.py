@@ -109,13 +109,22 @@ class TestClimateState:
         setup_integration: MockConfigEntry,
         mock_client: MagicMock,
     ) -> None:
-        """Climate entity becomes unavailable (not 'off') on poll failure."""
+        """Climate entity stays available on 1 failure and becomes unavailable on 2."""
         entity_id = _get_entity_id(hass, "climate", f"{DEVICE_ID}_climate")
         coordinator = setup_integration.runtime_data.coordinator
 
         mock_client.get_status.side_effect = SamsungACRequestError(
             "No responses received"
         )
+        # First transient failure is absorbed by the 1-poll grace period.
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == HVACMode.COOL
+
+        # Second consecutive failure marks the entity unavailable (not 'off').
         await coordinator.async_refresh()
         await hass.async_block_till_done()
 
