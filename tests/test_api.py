@@ -1809,3 +1809,111 @@ class TestCoapRetransmission:
             r.levelno == logging.DEBUG and "consecutive timeouts" in r.message
             for r in caplog.records
         )
+
+
+class TestPartialPollRetention:
+    """Tests for resource-scoped value retention on partial status polls."""
+
+    def _run_poll(
+        self,
+        responses: dict[Resource, dict],
+        timed_out: set[Resource],
+        previous: ACStatus | None,
+    ) -> tuple[SamsungACClient, ACStatus]:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        path_to_resource = {r.value: r for r in Resource}
+
+        def fake_request_locked(
+            _method: int, path: str, _payload: dict | None = None
+        ) -> tuple[str | None, dict | None]:
+            resource = path_to_resource[path]
+            if resource in timed_out:
+                msg = "No response within 6s"
+                raise SamsungACRequestError(msg)
+            client._response_count += 1
+            if resource in responses:
+                return "2.05", responses[resource]
+            return "4.04", None
+
+        with patch.object(client, "_request_locked", side_effect=fake_request_locked):
+            status = client.get_status(previous=previous)
+        return client, status
+
+    def test_get_status_retains_previous_value_for_timed_out_resource(self) -> None:
+        """Timed-out resources retain previous values; succeeded ones update."""
+        previous = ACStatus(
+            power=Power.ON,
+            hvac_mode=HvacMode.HEAT,
+            energy_wh=1234,
+            supported_modes=[HvacMode.HEAT],
+            alarms=[{"code": "E1"}],
+        )
+        _, status = self._run_poll(
+            responses={
+                Resource.POWER: {f"{SAMSUNG_PREFIX}power": "On"},
+                Resource.MODE: {
+                    "workingMode": "Cool",
+                    f"{SAMSUNG_PREFIX}supportedModes": ["Cool", "Heat"],
+                },
+                Resource.ALARMS: {f"{SAMSUNG_PREFIX}items": []},
+            },
+            timed_out={Resource.ENERGY},
+            previous=previous,
+        )
+
+        assert status.energy_wh == 1234
+        assert status.alarms == []
+        assert status.hvac_mode == HvacMode.COOL
+        assert status.supported_modes == [HvacMode.COOL, HvacMode.HEAT]
+
+    def test_get_status_copies_lists_from_previous_without_aliasing(self) -> None:
+        """Restored list fields are shallow-copied so mutation does not alias."""
+        previous = ACStatus(supported_modes=[HvacMode.HEAT, HvacMode.COOL])
+        _, status = self._run_poll(
+            responses={Resource.POWER: {f"{SAMSUNG_PREFIX}power": "On"}},
+            timed_out={Resource.MODE},
+            previous=previous,
+        )
+
+        assert status.supported_modes == [HvacMode.HEAT, HvacMode.COOL]
+        status.supported_modes.append(HvacMode.AUTO)
+        assert previous.supported_modes == [HvacMode.HEAT, HvacMode.COOL]
+
+    def test_get_status_uses_desired_temperature_fallback_over_previous(self) -> None:
+        """TEMPERATURE_DESIRED fallback takes precedence over previous target temp."""
+        previous = ACStatus(
+            target_temperature=19.0,
+            temperature_step=1.0,
+            temperature_min=16.0,
+            temperature_max=30.0,
+        )
+        _, status = self._run_poll(
+            responses={
+                Resource.POWER: {f"{SAMSUNG_PREFIX}power": "On"},
+                Resource.TEMPERATURE_DESIRED: {"temperature": "21.5"},
+            },
+            timed_out={Resource.TEMPERATURES},
+            previous=previous,
+        )
+
+        assert status.target_temperature == 21.5
+        assert status.temperature_min == 16.0
+        assert status.temperature_max == 30.0
+
+    def test_get_status_still_raises_on_total_failure_with_previous(self) -> None:
+        """Zero CoAP responses still disconnect and raise even with previous."""
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        previous = ACStatus(power=Power.ON, energy_wh=1234)
+
+        with (
+            patch.object(
+                client,
+                "_request_locked",
+                side_effect=SamsungACRequestError("No response within 6s"),
+            ),
+            patch.object(client, "disconnect") as mock_disconnect,
+            pytest.raises(SamsungACRequestError),
+        ):
+            client.get_status(previous=previous)
+
+        mock_disconnect.assert_called_once()

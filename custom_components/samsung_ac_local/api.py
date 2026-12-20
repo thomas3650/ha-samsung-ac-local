@@ -124,6 +124,81 @@ class ACStatus:
     cloud_connected: bool | None = None
 
 
+_RESOURCE_FIELDS: dict[Resource, tuple[str, ...]] = {
+    Resource.POWER: ("power", "operation_count"),
+    Resource.MODE: (
+        "hvac_mode",
+        "beep",
+        "supported_modes",
+        "outdoor_temperature",
+        "outdoor_connected",
+        "duration_on_minutes",
+        "sleep_timer_minutes",
+        "ai_temperature",
+        "freeze_wash_active",
+        "freeze_wash_progress",
+    ),
+    Resource.TEMPERATURE_CURRENT: (
+        "current_temperature",
+        "temperature_min",
+        "temperature_max",
+    ),
+    Resource.TEMPERATURES: (
+        "target_temperature",
+        "temperature_min",
+        "temperature_max",
+        "temperature_step",
+    ),
+    Resource.TEMPERATURE_DESIRED: ("target_temperature",),
+    Resource.WIND_STRENGTH: ("fan_mode",),
+    Resource.WIND_DIRECTION: ("swing_mode", "supported_swing"),
+    Resource.HUMIDITY: ("humidity",),
+    Resource.CONVENIENT: ("convenient_mode", "supported_convenient"),
+    Resource.LIGHT: ("light",),
+    Resource.AIR_PURIFY: ("air_purify",),
+    Resource.AUTO_CLEAN: (
+        "auto_clean_setting",
+        "auto_clean_active",
+        "auto_clean_progress",
+    ),
+    Resource.FILTER: (
+        "filter_usage_hours",
+        "filter_capacity_hours",
+        "filter_status",
+    ),
+    Resource.ENERGY: ("energy_wh",),
+    Resource.RM_WIFI: ("rssi",),
+    Resource.ALARMS: ("alarms",),
+    Resource.AI_SLEEP: ("ai_sleep_active", "ai_sleep_elapsed_minutes"),
+    Resource.MUTE_ONCE: ("mute_once",),
+    Resource.REMOTE_DATA_CONTROL: ("cloud_connected",),
+}
+
+
+def _restore_failed_fields(
+    status: ACStatus,
+    previous: ACStatus,
+    failed_resources: set[Resource],
+) -> None:
+    """Restore fields from previous status for resources whose GET timed out."""
+    missing_target = status.target_temperature is None
+    for resource in failed_resources:
+        for field_name in _RESOURCE_FIELDS.get(resource, ()):
+            if field_name in ("target_temperature", "temperature_step"):
+                if not missing_target:
+                    continue
+            elif (
+                field_name in ("temperature_min", "temperature_max")
+                and getattr(status, field_name) is not None
+            ):
+                continue
+
+            value = getattr(previous, field_name)
+            if isinstance(value, list):
+                value = list(value)
+            setattr(status, field_name, value)
+
+
 @dataclass
 class DeviceInfo:
     """
@@ -191,6 +266,7 @@ class SamsungACClient:
         self._mid: int = 0
         self._lock = threading.Lock()
         self._unsupported_resources: set[Resource] = set()
+        self._failed_resources: set[Resource] = set()
         self._consecutive_timeouts: int = 0
         self._response_count: int = 0
 
@@ -220,12 +296,17 @@ class SamsungACClient:
         with self._lock:
             self._disconnect_locked()
 
-    def get_status(self) -> ACStatus:
+    def get_status(self, previous: ACStatus | None = None) -> ACStatus:
         """
         Fetch the complete AC state.
 
         Queries all relevant CoAP resources and returns a populated ACStatus.
-        Individual fields will be None if the corresponding request failed.
+        When ``previous`` is provided and at least one resource responds,
+        fields belonging to resources whose GET timed out are restored from
+        ``previous``; fields from succeeded resources are never overwritten.
+
+        Args:
+            previous: Optional previous ACStatus for partial-poll fallback.
 
         Returns:
             ACStatus dataclass with current AC state.
@@ -233,6 +314,7 @@ class SamsungACClient:
         """
         with self._lock:
             responses_before = self._response_count
+            self._failed_resources.clear()
 
         status = ACStatus()
         self._poll_power(status)
@@ -263,6 +345,12 @@ class SamsungACClient:
 
         if status.power is None:
             self._poll_power(status)
+
+        if previous is not None:
+            with self._lock:
+                failed_resources = set(self._failed_resources)
+            if failed_resources:
+                _restore_failed_fields(status, previous, failed_resources)
 
         return status
 
@@ -1048,8 +1136,11 @@ class SamsungACClient:
             try:
                 code, data = self._request_locked(COAP_GET, resource.value)
             except SamsungACRequestError as err:
+                self._failed_resources.add(resource)
                 LOGGER.debug("GET %s failed: %s", resource.value, err)
                 return None
+
+            self._failed_resources.discard(resource)
 
             if code == "4.04":
                 self._unsupported_resources.add(resource)
