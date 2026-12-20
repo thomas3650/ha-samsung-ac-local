@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.2](https://github.com/thomas3650/ha-samsung-ac-local/compare/v1.4.1...v1.4.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* tolerate transient UDP packet loss and brief drops ([#28](https://github.com/thomas3650/ha-samsung-ac-local/issues/28)) ([0d4f0fa](https://github.com/thomas3650/ha-samsung-ac-local/commit/0d4f0faca2b21f2d329ff7fdea92603e777f2e7e))
+
 ## [1.4.1](https://github.com/thomas3650/ha-samsung-ac-local/compare/v1.4.0...v1.4.1) (2026-12-18)
 
 
