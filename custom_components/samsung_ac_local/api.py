@@ -39,6 +39,7 @@ from .const import (
     FAN_MODE_TO_INDEX,
     LOGGER,
     OCF_DISCOVERY_PATH,
+    OUTDOOR_TEMP_OFFSET,
     SAMSUNG_PREFIX,
     AirPurifyMode,
     AutoCleanAction,
@@ -1446,10 +1447,9 @@ def _parse_mode_options(status: ACStatus, options: list) -> None:
             continue
 
         if key == "OutdoorTemp":
-            # Samsung reports outdoor temp in Fahrenheit in the options array
             raw = _to_float(value)
             if raw is not None:
-                status.outdoor_temperature = round((raw - 32) * 5 / 9, 1)
+                status.outdoor_temperature = raw - OUTDOOR_TEMP_OFFSET
         elif key == "OutdoorConnection":
             status.outdoor_connected = value == "Connected"
         elif key == "DurationOn":

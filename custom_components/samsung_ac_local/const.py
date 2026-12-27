@@ -28,6 +28,9 @@ SAMSUNG_CLOUD_UUID = "ab0b0ac4-aae9-4958-a04d-8ec36fe1b2f9"
 # Samsung CoAP attribute prefix
 SAMSUNG_PREFIX = "x.com.samsung.da."
 
+# The OutdoorTemp mode option is degrees Celsius plus this offset (decision D7)
+OUTDOOR_TEMP_OFFSET = 55
+
 # CoAP method codes (RFC 7252)
 COAP_GET = 1
 COAP_POST = 2

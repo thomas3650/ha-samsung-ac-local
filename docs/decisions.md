@@ -42,3 +42,10 @@ Lasting technical decisions for this fork. Entries are not edited except to mark
 - **Why:** Home Assistant drops the old attributes in 2027.11 and warns about them on every start. The owner runs the newest release, so supporting both sets would be code nobody here uses.
 - **Cost:** The latest `pytest-homeassistant-custom-component` (`0.13.375`) targets Home Assistant 2026.10. Until a release supports 2026.11 or later, three things bridge the gap: the uv override in `pyproject.toml`, the plugin order in its `addopts`, and the shim and `pytest_plugins` in `tests/conftest.py`. Installing `requirements.txt` therefore needs uv; pip rejects the conflicting pins. Remove all three once the library catches up.
 - **Also pinned:** `habluetooth`, at the version Home Assistant's `bluetooth` integration asks for. The test library patches its internals, and an unpinned install picks a newer release that breaks every test. Update it together with `homeassistant`.
+
+## D7: Decode the outdoor temperature as the raw value minus 55
+
+- **Date:** 2026-12-27
+- **Decision:** The `OutdoorTemp` mode option is read as degrees Celsius plus 55, for every unit. This replaces upstream's reading of it as Fahrenheit.
+- **Why:** Over two weeks at about −1 to 8 °C, the raw value minus 55 stayed within about 1 °C of a separate outdoor sensor, while the Fahrenheit reading was 9 to 14 °C too high. One raw step matches one degree Celsius. The two readings agree near 29 °C, which hides the error in summer.
+- **Limits:** The offset comes from readings of one heat pump, not from Samsung documentation. No unit is known to send Fahrenheit, so there is no option to choose.
