@@ -470,6 +470,7 @@ class TestSensorsState:
         """A unit that reports AiTemp gets no AI temperature sensor."""
         _parse_mode_options(mock_status, ["AiTemp_240"])
         await _setup(hass, mock_client)
+        assert _get_entity_id(hass, "sensor", f"{DEVICE_ID}_outdoor_temperature")
         unique_id = f"{DEVICE_ID}_ai_temperature"
         registry = er.async_get(hass)
         assert registry.async_get_entity_id("sensor", DOMAIN, unique_id) is None
