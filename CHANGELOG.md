@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.3](https://github.com/thomas3650/ha-samsung-ac-local/compare/v1.4.2...v1.4.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* correct outdoor temperature and remove AI temperature sensor ([#32](https://github.com/thomas3650/ha-samsung-ac-local/issues/32)) ([e1c67af](https://github.com/thomas3650/ha-samsung-ac-local/commit/e1c67af3174be893460d4c82ef93e2e2fabec988)), closes [#31](https://github.com/thomas3650/ha-samsung-ac-local/issues/31)
+
 ## [1.4.2](https://github.com/thomas3650/ha-samsung-ac-local/compare/v1.4.1...v1.4.2) (2026-12-27)
 
 
