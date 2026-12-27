@@ -3,6 +3,7 @@ Tests for Samsung AC Local entity
 platforms (climate, sensor, switch, binary_sensor).
 """
 
+import importlib
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
@@ -33,6 +34,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.samsung_ac_local import climate
 from custom_components.samsung_ac_local.api import ACStatus, SamsungACRequestError
 from custom_components.samsung_ac_local.const import (
     DOMAIN,
@@ -163,6 +165,20 @@ class TestClimateState:
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.attributes["current_temperature"] == 24.0
+
+    async def test_no_deprecated_climate_attributes(
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Home Assistant logs no deprecation warning for the climate entity."""
+        # Class-level warnings are logged once, when the class is created.
+        importlib.reload(climate)
+        await _setup(hass, mock_client)
+
+        assert hass.states.get(_get_entity_id(hass, "climate", f"{DEVICE_ID}_climate"))
+        assert "deprecated" not in caplog.text
 
     async def test_fan_mode(
         self,

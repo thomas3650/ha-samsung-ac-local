@@ -22,6 +22,7 @@ Local control of Samsung OCF air conditioners via DTLS/CoAP - no cloud, no Smart
 
 ## Requirements
 
+- Home Assistant 2026.11 or newer
 - Samsung OCF air conditioner (WindFree, AR series, etc.)
 - AC must have been paired with SmartThings at least once (this provisions the necessary ACL)
 - AC on the same local network as Home Assistant

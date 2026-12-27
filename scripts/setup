@@ -4,4 +4,6 @@ set -e
 
 cd "$(dirname "$0")/.."
 
-python3 -m pip install --requirement requirements.txt
+# uv, not pip: pyproject.toml overrides a pin that pip cannot (decision D6).
+python3 -m pip install uv
+python3 -m uv pip install --python "$(command -v python3)" --requirement requirements.txt

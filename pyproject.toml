@@ -2,6 +2,9 @@
 asyncio_mode = "auto"
 testpaths = ["tests"]
 norecursedirs = [".git", ".venv", "config"]
+# Home Assistant must be imported before any pytest plugin imports httpx, which it
+# replaces. tests/conftest.py then loads the test library itself; see decision D6.
+addopts = "-p homeassistant.const -p no:homeassistant"
 
 [tool.pyright]
 # Home Assistant's ConfigFlowResult / FlowResult TypedDicts mark fields as
@@ -10,3 +13,9 @@ norecursedirs = [".git", ".venv", "config"]
 # corresponding result. This mirrors HA core's own convention of accessing
 # these fields directly. Test coverage exercises the guarantee at runtime.
 reportTypedDictNotRequiredAccess = "none"
+
+# pytest-homeassistant-custom-component pins an older Home Assistant than the one
+# we run and test on. requirements.txt picks the versions; see decision D6.
+[[tool.uv.override-dependencies]]
+package = { name = "pytest-homeassistant-custom-component" }
+dependencies = ["homeassistant>=2026.11.0", "sqlalchemy>=2"]

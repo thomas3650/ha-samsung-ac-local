@@ -96,7 +96,7 @@ class SamsungACClimateEntity(CoordinatorEntity[SamsungACCoordinator], ClimateEnt
 
     _attr_has_entity_name = True
     _attr_name = None
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.FAN_MODE
@@ -184,8 +184,8 @@ class SamsungACClimateEntity(CoordinatorEntity[SamsungACCoordinator], ClimateEnt
             self._attr_hvac_mode = _HVAC_MODE_MAP.get(status.hvac_mode)
 
         # Temperature
-        self._attr_current_temperature = status.current_temperature
-        self._attr_target_temperature = status.target_temperature
+        self._attr_native_current_temperature = status.current_temperature
+        self._attr_native_target_temperature = status.target_temperature
         self._attr_current_humidity = status.humidity
 
         if status.temperature_min is not None:

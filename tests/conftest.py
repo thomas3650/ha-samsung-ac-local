@@ -9,6 +9,7 @@ from collections.abc import Generator
 from unittest.mock import MagicMock, patch
 
 import pytest
+from homeassistant.components import logger
 
 from custom_components.samsung_ac_local.api import ACStatus, DeviceInfo, SamsungACClient
 from custom_components.samsung_ac_local.const import (
@@ -21,6 +22,13 @@ from custom_components.samsung_ac_local.const import (
     Power,
     SwingMode,
 )
+
+# The test library still imports this private helper, which Home Assistant has
+# removed. No test here uses it. Remove with the rest of the workaround (D6).
+if not hasattr(logger, "_clear_logger_overwrites"):
+    logger._clear_logger_overwrites = lambda _hass: None
+
+pytest_plugins = ["pytest_homeassistant_custom_component.plugins"]
 
 
 @pytest.fixture(autouse=True)
