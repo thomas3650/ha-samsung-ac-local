@@ -15,6 +15,7 @@ Reliable local control and monitoring of Samsung OCF air conditioners and heat p
 - **R7:** Mark all entities `unavailable` when a status poll receives no responses from the unit, rather than returning an empty `ACStatus` that reports sensors as `unknown` and the climate entity as `off`.
 - **R8:** Retransmit confirmable CoAP (`CON`) requests with the same Message ID and token on UDP receive timeout before declaring failure (stopping retransmission once an empty ACK for that Message ID arrives), preserving the 6s per-request timeout ceiling.
 - **R9:** Retain last known field values for individual resources that time out during a partial poll, tolerate one consecutive failed poll (~30–60s at the default 30s interval) before marking entities `unavailable` once initial data exists, and log transient poll timeouts and automatic reconnects at `DEBUG` rather than `WARNING`.
+- **R10:** Report the outdoor temperature in Celsius, decoded from the `OutdoorTemp` mode option as the raw value minus 55.
 
 ## Constraints
 
