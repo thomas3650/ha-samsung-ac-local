@@ -60,9 +60,6 @@
       "sleep_timer": {
         "name": "Sleep timer"
       },
-      "ai_temperature": {
-        "name": "AI temperature"
-      },
       "operation_count": {
         "name": "Operation count"
       },

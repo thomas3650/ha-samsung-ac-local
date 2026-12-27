@@ -77,7 +77,6 @@ def mock_status() -> ACStatus:
         outdoor_connected=True,
         duration_on_minutes=90,
         sleep_timer_minutes=0,
-        ai_temperature=23.5,
         operation_count=450,
         temperature_min=16.0,
         temperature_max=30.0,

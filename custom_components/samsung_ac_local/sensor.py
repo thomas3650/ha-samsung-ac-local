@@ -107,13 +107,6 @@ SENSORS: tuple[SensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfTime.MINUTES,
     ),
     SensorEntityDescription(
-        key="ai_temperature",
-        translation_key="ai_temperature",
-        device_class=SensorDeviceClass.TEMPERATURE,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-    ),
-    SensorEntityDescription(
         key="operation_count",
         translation_key="operation_count",
         state_class=SensorStateClass.TOTAL_INCREASING,

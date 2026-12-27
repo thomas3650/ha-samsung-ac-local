@@ -472,23 +472,16 @@ class TestParseModeOptions:
         _parse_mode_options(status, ["Sleep_60"])
         assert status.sleep_timer_minutes == 60
 
-    def test_ai_temp_divided_by_ten(self) -> None:
-        """AI temperature value is divided by 10."""
-        status = ACStatus()
-        _parse_mode_options(status, ["AiTemp_235"])
-        assert status.ai_temperature == 23.5
-
     def test_multiple_options_parsed(self) -> None:
         """Multiple options are all parsed from the same list."""
         status = ACStatus()
         _parse_mode_options(
             status,
-            ["OutdoorTemp_95", "DurationOn_45", "Sleep_0", "AiTemp_220"],
+            ["OutdoorTemp_95", "DurationOn_45", "Sleep_0"],
         )
         assert status.outdoor_temperature == 40.0
         assert status.duration_on_minutes == 45
         assert status.sleep_timer_minutes == 0
-        assert status.ai_temperature == 22.0
 
     def test_non_string_items_skipped(self) -> None:
         """Non-string items in options list are skipped."""

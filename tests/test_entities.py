@@ -35,7 +35,11 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.samsung_ac_local import climate
-from custom_components.samsung_ac_local.api import ACStatus, SamsungACRequestError
+from custom_components.samsung_ac_local.api import (
+    ACStatus,
+    SamsungACRequestError,
+    _parse_mode_options,
+)
 from custom_components.samsung_ac_local.const import (
     DOMAIN,
     AirPurifyMode,
@@ -457,17 +461,18 @@ class TestSensorsState:
         assert state is not None
         assert int(state.state) == 450
 
-    async def test_ai_temperature(
+    async def test_no_ai_temperature_sensor(
         self,
         hass: HomeAssistant,
-        setup_integration: MockConfigEntry,
+        mock_client: MagicMock,
+        mock_status: ACStatus,
     ) -> None:
-        """AI temperature sensor reports the computed value."""
-        _ = setup_integration
-        entity_id = _get_entity_id(hass, "sensor", f"{DEVICE_ID}_ai_temperature")
-        state = hass.states.get(entity_id)
-        assert state is not None
-        assert float(state.state) == 23.5
+        """A unit that reports AiTemp gets no AI temperature sensor."""
+        _parse_mode_options(mock_status, ["AiTemp_240"])
+        await _setup(hass, mock_client)
+        unique_id = f"{DEVICE_ID}_ai_temperature"
+        registry = er.async_get(hass)
+        assert registry.async_get_entity_id("sensor", DOMAIN, unique_id) is None
 
     async def test_freeze_wash_progress(
         self,
