@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.2](https://github.com/thomas3650/ha-samsung-ac-local/compare/v1.4.1...v1.4.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* tolerate transient UDP packet loss and brief drops ([#28](https://github.com/thomas3650/ha-samsung-ac-local/issues/28)) ([0d4f0fa](https://github.com/thomas3650/ha-samsung-ac-local/commit/0d4f0faca2b21f2d329ff7fdea92603e777f2e7e))
+* use native climate temperature attributes (requires Home Assistant 2026.11) ([#30](https://github.com/thomas3650/ha-samsung-ac-local/issues/30)) ([6cd008b](https://github.com/thomas3650/ha-samsung-ac-local/commit/6cd008b1e5a661e33ab68cfe5ec2976776eca97c))
+
 ## [1.4.1](https://github.com/thomas3650/ha-samsung-ac-local/compare/v1.4.0...v1.4.1) (2026-12-18)
 
 
