@@ -1615,6 +1615,49 @@ class TestCompatFixes:
         ):
             assert client.set_hvac_mode(HvacMode.HEAT) is False
 
+    @pytest.mark.parametrize(
+        ("reread", "accepted", "warned"),
+        [
+            ({f"{SAMSUNG_PREFIX}modes": ["Heat"]}, True, False),
+            ({f"{SAMSUNG_PREFIX}modes": ["Cool"]}, False, True),
+            (None, False, True),
+            (SamsungACConnectionError("lost"), False, True),
+        ],
+    )
+    def test_set_hvac_mode_400_warns_only_when_mode_differs(
+        self,
+        caplog: pytest.LogCaptureFixture,
+        reread: dict | Exception | None,
+        *,
+        accepted: bool,
+        warned: bool,
+    ) -> None:
+        """A 4.00 for the mode the AC is already in is not logged as a fault."""
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        with (
+            patch.object(client, "_request_locked", return_value=("4.00", None)),
+            patch.object(client, "_get", side_effect=[reread]),
+            caplog.at_level(logging.DEBUG, logger="custom_components.samsung_ac_local"),
+        ):
+            assert client.set_hvac_mode(HvacMode.HEAT) is accepted
+        warnings = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.WARNING and "4.00" in r.getMessage()
+        ]
+        assert len(warnings) == int(warned)
+
+    def test_other_posts_still_warn_on_400(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        client = SamsungACClient("192.168.1.100", FAKE_CERT, FAKE_KEY)
+        with (
+            patch.object(client, "_request_locked", return_value=("4.00", None)),
+            caplog.at_level(logging.DEBUG, logger="custom_components.samsung_ac_local"),
+        ):
+            assert client.set_target_temperature(20.0) is False
+        assert [r for r in caplog.records if r.levelno == logging.WARNING]
+
 
 class TestCoapRetransmission:
     """Tests for CoAP CON retransmission and quieter transient logging."""
