@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.4](https://github.com/thomas3650/ha-samsung-ac-local/compare/v1.4.3...v1.4.4) (2027-01-01)
+
+
+### Bug Fixes
+
+* do not warn on a 4.00 when the AC is already in the requested mode ([#35](https://github.com/thomas3650/ha-samsung-ac-local/issues/35)) ([27913ec](https://github.com/thomas3650/ha-samsung-ac-local/commit/27913ec0d449a17a95b5add5c6c3fc937d7df7b0))
+
 ## [1.4.3](https://github.com/thomas3650/ha-samsung-ac-local/compare/v1.4.2...v1.4.3) (2026-12-27)
 
 
