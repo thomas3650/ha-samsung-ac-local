@@ -9,6 +9,7 @@ since the underlying UDP/DTLS I/O is synchronous.
 """
 
 import contextlib
+import logging
 import select
 import socket
 import struct
@@ -428,8 +429,11 @@ class SamsungACClient:
             True if the AC accepted the command or is already in that mode.
 
         """
+        # A 4.00 is judged below, after the re-read, so it is not logged here.
         ok, code = self._post_with_code(
-            Resource.MODE, {f"{SAMSUNG_PREFIX}modes": [mode.value]}
+            Resource.MODE,
+            {f"{SAMSUNG_PREFIX}modes": [mode.value]},
+            quiet_codes=("4.00",),
         )
         if ok:
             return True
@@ -438,6 +442,7 @@ class SamsungACClient:
             try:
                 data = self._get(Resource.MODE)
             except SamsungACConnectionError as err:
+                LOGGER.warning("POST %s returned code %s", Resource.MODE.value, code)
                 LOGGER.error("GET %s failed: %s", Resource.MODE.value, err)
                 return False
             if data and _parse_hvac_mode(data) == mode:
@@ -447,6 +452,7 @@ class SamsungACClient:
                     mode.value,
                 )
                 return True
+            LOGGER.warning("POST %s returned code %s", Resource.MODE.value, code)
 
         return False
 
@@ -1167,9 +1173,14 @@ class SamsungACClient:
         return ok
 
     def _post_with_code(
-        self, resource: Resource, payload: dict
+        self, resource: Resource, payload: dict, quiet_codes: tuple[str, ...] = ()
     ) -> tuple[bool, str | None]:
-        """POST to a resource, returning (accepted, response_code)."""
+        """
+        POST to a resource, returning (accepted, response_code).
+
+        A rejection with a code in quiet_codes is logged at DEBUG: the caller
+        decides whether it is a fault.
+        """
         with self._lock:
             try:
                 code, data = self._request_locked(COAP_POST, resource.value, payload)
@@ -1178,7 +1189,8 @@ class SamsungACClient:
                 return False, None
 
         if code != "2.04":
-            LOGGER.warning("POST %s returned code %s", resource.value, code)
+            level = logging.DEBUG if code in quiet_codes else logging.WARNING
+            LOGGER.log(level, "POST %s returned code %s", resource.value, code)
             return False, code
 
         response = data.get("controlResponse") if isinstance(data, dict) else None
